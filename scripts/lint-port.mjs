@@ -1,0 +1,346 @@
+#!/usr/bin/env node
+// Packaging linter for the Antigravity Hybrid pstack build.
+// Catches portability defects, leftover Cursor/Claude Code strings, /swarm collisions,
+// visibility regressions, agent frontmatter gaps, hook contract issues, and manifest defects.
+
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+const PLUGIN = join(ROOT, "pstack");
+const OVERLAY = join(ROOT, "overlay");
+const HYBRID_OVERLAY = join(ROOT, "extra-overlay");
+const ADAPTER_REL = "pstack/docs/harness/antigravity.md";
+
+const BINARY_EXTS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".ico", ".pdf", ".zip"]);
+
+const EXPECTED_HYBRID_SKILLS = [
+  "babysit",
+  "deslop",
+  "fix-ci",
+  "fix-merge-conflicts",
+  "get-pr-comments",
+  "make-pr-easy-to-review",
+  "thermo-nuclear-code-quality-review",
+  "thermo-nuclear-review",
+  "thermos",
+  "what-did-i-get-done",
+];
+
+const EXPECTED_AGENTS = [
+  "poteto-agent.md",
+  "comment-sicko.md",
+  "thermo-nuclear-review-subagent.md",
+  "thermo-nuclear-code-quality-review-subagent.md",
+];
+
+const HIDDEN_NON_PRINCIPLE_SKILLS = new Set(["make-bot-ui"]);
+
+const FORBIDDEN_PATTERNS = [
+  { label: "macOS user home path", re: /\/Users\/(?!you\/|user\/|username\/|alice\/|bob\/)[A-Za-z0-9._-]+\// },
+  { label: "Linux user home path", re: /\/home\/(?!you\/|user\/|username\/|alice\/|bob\/)[A-Za-z0-9._-]+\// },
+  { label: "Windows user home path", re: /[A-Za-z]:\\Users\\(?!you\\|user\\|username\\)[A-Za-z0-9._-]+\\/i },
+  { label: "external local bin wrapper path", re: /~\/\.gemini\/bin\/|~\/\.claude\/scripts\// },
+  { label: "personal email address", re: /[A-Za-z0-9._%+-]+@(?:gmail|naver|daum|hanmail|kakao)\.com/i },
+];
+
+const LEFTOVER_CURSOR_PATTERNS = [
+  { label: "unreplaced AskQuestion", re: /\bAskQuestion\b/ },
+  { label: "unreplaced .cursor/skills/", re: /\.cursor\/skills\// },
+  { label: "unreplaced ~/.cursor/plugins/", re: /~\/\.cursor\/plugins\// },
+  { label: "unreplaced .cursor/worktrees/", re: /\.cursor\/worktrees\// },
+  { label: "unreplaced pstack-models.mdc", re: /pstack-models\.mdc/ },
+  { label: "leftover Claude Code text", re: /\bClaude Code\b/ },
+  { label: "leftover agy-tools.md reference", re: /agy-tools\.md/ },
+];
+
+function walk(dir) {
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir)
+    .sort()
+    .flatMap((name) => {
+      if (name === ".DS_Store" || name === ".git" || name === "node_modules") return [];
+      const full = join(dir, name);
+      return statSync(full).isDirectory() ? walk(full) : [full];
+    });
+}
+
+function isBinary(path) {
+  const lower = path.toLowerCase();
+  return [...BINARY_EXTS].some((ext) => lower.endsWith(ext));
+}
+
+const failures = [];
+const fail = (msg) => failures.push(msg);
+
+// 1. Scan pstack/, overlay/, extra-overlay/, and root README.md for leaks or leftover strings.
+const scanTargets = [
+  ...walk(PLUGIN),
+  ...walk(OVERLAY),
+  ...walk(HYBRID_OVERLAY),
+  ...(existsSync(join(ROOT, "README.md")) ? [join(ROOT, "README.md")] : []),
+];
+
+for (const full of scanTargets) {
+  if (isBinary(full)) continue;
+  const rel = relative(ROOT, full);
+  const text = readFileSync(full, "utf8");
+  for (const { label, re } of FORBIDDEN_PATTERNS) {
+    const match = text.match(re);
+    if (match) {
+      fail(`portability/leak (${label}) in ${rel}: matched ${JSON.stringify(match[0])}`);
+    }
+  }
+  if (rel.startsWith("pstack/") && rel.endsWith(".md") && rel !== ADAPTER_REL) {
+    for (const { label, re } of LEFTOVER_CURSOR_PATTERNS) {
+      const match = text.match(re);
+      if (match) {
+        fail(`${label} in ${rel}: matched ${JSON.stringify(match[0])}`);
+      }
+    }
+  }
+}
+
+// 2. Manifest checks (pstack/plugin.json only; no duplicate .antigravity-plugin/plugin.json).
+const manifestPath = join(PLUGIN, "plugin.json");
+if (!existsSync(manifestPath)) {
+  fail("missing pstack/plugin.json");
+} else {
+  let manifest;
+  try {
+    manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+  } catch (err) {
+    fail(`invalid JSON in pstack/plugin.json: ${err.message}`);
+  }
+  if (manifest) {
+    if (manifest.name !== "pstack") fail(`plugin.json name must be "pstack", got ${JSON.stringify(manifest.name)}`);
+    if (manifest.license !== "MIT") fail(`plugin.json license must be "MIT", got ${JSON.stringify(manifest.license)}`);
+    if (!/^\d+\.\d+\.\d+\+agy\.hybrid\.\d+$/.test(manifest.version ?? "")) {
+      fail(`plugin.json version ${JSON.stringify(manifest.version)} must match <upstream>+agy.hybrid.<rev>`);
+    }
+    if (!manifest.logo || !existsSync(join(PLUGIN, manifest.logo))) {
+      fail(`plugin.json logo missing on disk: ${JSON.stringify(manifest.logo)}`);
+    }
+  }
+}
+if (existsSync(join(PLUGIN, ".antigravity-plugin", "plugin.json"))) {
+  fail("duplicate .antigravity-plugin/plugin.json exists alongside root plugin.json");
+}
+
+// 3. License and README checks.
+const licensePath = join(PLUGIN, "LICENSE");
+if (!existsSync(licensePath)) {
+  fail("missing pstack/LICENSE");
+} else {
+  const lic = readFileSync(licensePath, "utf8");
+  if (!lic.includes("MIT License") || !lic.includes("Lauren Tan")) {
+    fail("pstack/LICENSE must preserve Lauren Tan's MIT copyright notice");
+  }
+}
+
+const readmePath = join(PLUGIN, "README.md");
+if (!existsSync(readmePath)) {
+  fail("missing pstack/README.md");
+} else {
+  const rm = readFileSync(readmePath, "utf8");
+  if (!/unofficial/i.test(rm) || !rm.includes("Lauren Tan")) {
+    fail("pstack/README.md must declare unofficial hybrid status and credit Lauren Tan");
+  }
+}
+
+// 4. Antigravity runtime invariants: /swarm rename, bundled hybrid skills, visibility policy.
+if (existsSync(join(PLUGIN, "skills", "swarm"))) {
+  fail("pstack/skills/swarm exists (collides with Antigravity built-in /swarm); must be renamed to skills/pstack-swarm");
+}
+for (const full of walk(join(PLUGIN, "skills"))) {
+  if (!full.endsWith(".md")) continue;
+  const rel = relative(ROOT, full);
+  if (/(^|[\s`("'])\/swarm(?=$|[\s`.,;:)?"'])/m.test(readFileSync(full, "utf8"))) {
+    fail(`unrenamed /swarm command reference in ${rel}`);
+  }
+}
+
+const pstackSwarmPath = join(PLUGIN, "skills", "pstack-swarm", "SKILL.md");
+if (!existsSync(pstackSwarmPath)) {
+  fail("missing pstack/skills/pstack-swarm/SKILL.md");
+} else if (!/^name:\s*pstack-swarm\s*$/m.test(readFileSync(pstackSwarmPath, "utf8"))) {
+  fail("pstack/skills/pstack-swarm/SKILL.md frontmatter must declare name: pstack-swarm");
+}
+
+for (const skill of EXPECTED_HYBRID_SKILLS) {
+  if (!existsSync(join(PLUGIN, "skills", skill, "SKILL.md"))) {
+    fail(`missing bundled hybrid skill pstack/skills/${skill}/SKILL.md`);
+  }
+}
+
+const allSkillDirs = readdirSync(join(PLUGIN, "skills"))
+  .filter((name) => existsSync(join(PLUGIN, "skills", name, "SKILL.md")))
+  .sort();
+
+let hiddenCount = 0;
+let visibleCount = 0;
+for (const skill of allSkillDirs) {
+  const skillMd = readFileSync(join(PLUGIN, "skills", skill, "SKILL.md"), "utf8");
+  const fm = skillMd.match(/^---\n([\s\S]*?)\n---/)?.[1] ?? "";
+  const isHidden = /^disable-model-invocation:\s*true\s*$/m.test(fm);
+  const shouldHide = skill.startsWith("principle-") || HIDDEN_NON_PRINCIPLE_SKILLS.has(skill);
+  if (shouldHide && !isHidden) {
+    fail(`skills/${skill}/SKILL.md must keep disable-model-invocation: true`);
+  } else if (!shouldHide && isHidden) {
+    fail(`skills/${skill}/SKILL.md should be visible (remove disable-model-invocation: true)`);
+  }
+  if (isHidden) hiddenCount++;
+  else visibleCount++;
+}
+
+// 5. Rule checks.
+const rulePath = join(PLUGIN, "rules", "pstack-models.md");
+if (!existsSync(rulePath)) {
+  fail("missing pstack/rules/pstack-models.md");
+} else {
+  const rule = readFileSync(rulePath, "utf8");
+  if (!/^---\n[\s\S]*?trigger:\s*model_decision[\s\S]*?\n---/.test(rule)) {
+    fail("pstack/rules/pstack-models.md must declare trigger: model_decision frontmatter");
+  }
+  if (!rule.includes("~/.gemini/config/pstack-models.md")) {
+    fail("pstack/rules/pstack-models.md must reference drop-in override ~/.gemini/config/pstack-models.md");
+  }
+  if (!rule.includes("thermos reviewers:") || !rule.includes("session hook:")) {
+    fail("pstack/rules/pstack-models.md must define thermos reviewers and session hook defaults");
+  }
+}
+
+// 6. SessionStart hook checks + live smoke tests.
+const rootHooksJson = join(PLUGIN, "hooks.json");
+const nestedHooksJson = join(PLUGIN, "hooks", "hooks.json");
+if (!existsSync(rootHooksJson)) {
+  fail("missing pstack/hooks.json at plugin root");
+} else {
+  try {
+    const hj = JSON.parse(readFileSync(rootHooksJson, "utf8"));
+    const cmd = hj?.["pstack-routing"]?.SessionStart?.[0]?.command;
+    if (cmd !== "./hooks/session-start.sh") {
+      fail(`pstack/hooks.json SessionStart command must be "./hooks/session-start.sh", got ${JSON.stringify(cmd)}`);
+    }
+  } catch (err) {
+    fail(`invalid JSON in pstack/hooks.json: ${err.message}`);
+  }
+}
+if (existsSync(nestedHooksJson)) {
+  fail("pstack/hooks/hooks.json must not exist (triggers agy plugin validate warning)");
+}
+
+const hookScript = join(PLUGIN, "hooks", "session-start.sh");
+if (!existsSync(hookScript)) {
+  fail("missing pstack/hooks/session-start.sh");
+} else {
+  if ((statSync(hookScript).mode & 0o111) === 0) fail("hooks/session-start.sh is not executable");
+  try {
+    execFileSync("sh", ["-n", hookScript], { stdio: "pipe" });
+  } catch (err) {
+    fail(`hooks/session-start.sh failed sh -n: ${err.stderr?.toString() ?? err.message}`);
+  }
+
+  // Smoke-test all 3 runtime modes of session-start.sh
+  const tmpDir = mkdtempSync(join(tmpdir(), "pstack-hook-test-"));
+  try {
+    const missingSheet = join(tmpDir, "missing.md");
+    const offSheet = join(tmpDir, "off.md");
+    writeFileSync(offSheet, "# test\nsession hook: off\n");
+
+    const outDefault = execFileSync("./hooks/session-start.sh", [], {
+      cwd: PLUGIN,
+      env: { ...process.env, PLUGIN_ROOT: "/tmp/pstack&test", PSTACK_MODELS_SHEET: missingSheet, PSTACK_SESSION_HOOK: "" },
+      encoding: "utf8",
+    });
+    const parsedDefault = JSON.parse(outDefault);
+    const msg = parsedDefault?.injectSteps?.[0]?.systemMessage?.systemMessage ?? "";
+    if (!msg.includes("/tmp/pstack&test/skills/poteto-mode/SKILL.md")) {
+      fail("hooks/session-start.sh did not literally substitute PLUGIN_ROOT into poteto-mode path");
+    }
+    if (!msg.includes("pstack-swarm") || msg.includes("agy-tools.md")) {
+      fail("hooks/session-start.sh injected stale routing text");
+    }
+
+    const outEnvOff = execFileSync("./hooks/session-start.sh", [], {
+      cwd: PLUGIN,
+      env: { ...process.env, PSTACK_MODELS_SHEET: missingSheet, PSTACK_SESSION_HOOK: "off" },
+      encoding: "utf8",
+    }).trim();
+    if (outEnvOff !== "{}") {
+      fail(`hooks/session-start.sh with PSTACK_SESSION_HOOK=off must emit "{}", got ${JSON.stringify(outEnvOff)}`);
+    }
+
+    const outSheetOff = execFileSync("./hooks/session-start.sh", [], {
+      cwd: PLUGIN,
+      env: { ...process.env, PSTACK_MODELS_SHEET: offSheet, PSTACK_SESSION_HOOK: "" },
+      encoding: "utf8",
+    }).trim();
+    if (outSheetOff !== "{}") {
+      fail(`hooks/session-start.sh with session hook: off must emit "{}", got ${JSON.stringify(outSheetOff)}`);
+    }
+  } catch (err) {
+    fail(`hooks/session-start.sh smoke test failed: ${err.message}`);
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+// 7. Dynamically validate EVERY agent file under pstack/agents/.
+const agentFiles = walk(join(PLUGIN, "agents")).filter((f) => f.endsWith(".md"));
+const agentNames = new Set(agentFiles.map((f) => relative(join(PLUGIN, "agents"), f)));
+for (const expected of EXPECTED_AGENTS) {
+  if (!agentNames.has(expected)) fail(`missing expected agent pstack/agents/${expected}`);
+}
+for (const full of agentFiles) {
+  const rel = relative(ROOT, full);
+  const text = readFileSync(full, "utf8");
+  const fm = text.match(/^---\n([\s\S]*?)\n---/)?.[1] ?? "";
+  if (!fm) {
+    fail(`${rel} missing YAML frontmatter`);
+    continue;
+  }
+  if (!/^subagent:\s*true\s*$/m.test(fm)) {
+    fail(`${rel} missing Antigravity frontmatter 'subagent: true'`);
+  }
+  if (!/^model:\s*(?:inherit|flash|flash_lite|pro)\s*$/m.test(fm)) {
+    fail(`${rel} has invalid Antigravity agent model tier in frontmatter (must be inherit/flash/flash_lite/pro)`);
+  }
+  if (!/^tools:\s*\[/m.test(fm)) {
+    fail(`${rel} missing Antigravity 'tools: [...]' frontmatter`);
+  }
+}
+
+// 8. Validate worktree-audit.sh syntax.
+const auditScript = join(PLUGIN, "skills", "poteto-mode", "scripts", "worktree-audit.sh");
+if (!existsSync(auditScript)) {
+  fail("missing worktree-audit.sh");
+} else {
+  if ((statSync(auditScript).mode & 0o111) === 0) fail("worktree-audit.sh is not executable");
+  try {
+    execFileSync("bash", ["-n", auditScript], { stdio: "pipe" });
+  } catch (err) {
+    fail(`worktree-audit.sh failed bash -n: ${err.stderr?.toString() ?? err.message}`);
+  }
+}
+
+// 9. Optional Antigravity CLI strict validation.
+if (process.argv.includes("--with-agy")) {
+  try {
+    execFileSync("agy", ["plugin", "validate", PLUGIN, "--strict"], { stdio: "inherit" });
+  } catch {
+    fail("agy plugin validate ./pstack --strict failed");
+  }
+}
+
+if (failures.length > 0) {
+  for (const f of failures) console.error(`LINT FAIL: ${f}`);
+  process.exit(1);
+}
+
+console.log(
+  `LINT PASS (${scanTargets.length} files scanned, ${allSkillDirs.length} skills [${visibleCount} visible / ${hiddenCount} hidden], ${agentFiles.length} agents, 1 hook smoke-tested, 0 leaks).`,
+);
