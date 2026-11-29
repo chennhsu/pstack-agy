@@ -228,18 +228,18 @@ function applyMechanicalRewrites(relPath, text) {
   out = out.replace(/`\/loop`/g, "the `schedule` tool");
   out = out.replace(/ \/loop until done\./g, " use the schedule tool to recheck until done.");
 
-  // 5. Transcript path guidance (Antigravity stores one folder per conversation).
+  // 5. Transcript path guidance (Antigravity stores one folder per conversation; filter by project metadata first).
   out = out.replace(
     /Transcripts live at `~\/\.cursor\/projects\/<slug>\/agent-transcripts\/<uuid>\/<uuid>\.jsonl`, where `<slug>` is the workspace path with the leading slash dropped and each "\/" turned into "-" \(so `\/Users\/you\/proj` becomes `Users-you-proj`\)\. Every line is one chat message\./g,
-    "Transcripts live at `~/.gemini/antigravity/brain/<conversation-id>/.system_generated/logs/transcript.jsonl` and `~/.gemini/antigravity-cli/brain/<conversation-id>/.system_generated/logs/transcript.jsonl`, one folder per conversation. Find this workspace's chats with `find ~/.gemini/antigravity/brain ~/.gemini/antigravity-cli/brain -type f -path '*/.system_generated/logs/transcript.jsonl' -print0 2>/dev/null | xargs -0 grep -l -F -- <workspace-path>`. Every line is one chat message.",
+    "Transcripts live at `${ANTIGRAVITY_APP_DATA_DIR:-~/.gemini/antigravity}/brain/<conversation-id>/.system_generated/logs/transcript.jsonl` (and `~/.gemini/antigravity-cli/brain/<conversation-id>/.system_generated/logs/transcript.jsonl` for CLI sessions), one folder per conversation with no workspace header inside the file. Never scan global `brain/` transcripts with `grep` over message bodies (substring matches pull in prefix-colliding workspaces and unrelated chats that merely mention this path). Filter conversation IDs by project metadata first using Antigravity's `ConversationService/ListConversations` endpoint with `projectId: \"$ANTIGRAVITY_PROJECT_ID\"` (`curl --noproxy '*' -sS -X POST \"http://$ANTIGRAVITY_LS_ADDRESS/product.v1.ConversationService/ListConversations\" -H \"Content-Type: application/json\" -H \"Connect-Protocol-Version: 1\" -H \"x-antigravity-csrf-token: $ANTIGRAVITY_CSRF_TOKEN\" -d '{\"pageSize\": 100, \"projectId\": \"'\"$ANTIGRAVITY_PROJECT_ID\"'\"}'`, paging via `nextPageToken`, and rerunning only that call outside the sandbox if the localhost port is blocked; see Antigravity's built-in `conversations` skill), then read only the matching IDs' `transcript.jsonl` files. If `ANTIGRAVITY_PROJECT_ID` or `ConversationService` is unavailable, tell the user project-metadata filtering could not run and ask before scanning transcripts outside this session. Every line is one chat message.",
   );
   out = out.replace(
-    /Don't glob across `~\/\.cursor\/projects\/\*\/`\./g,
-    "Don't read chats outside this workspace's matching transcript list.",
+    /Don't glob across `~\/\.cursor\/projects\/\*\/`([.,])/g,
+    "Don't read chats outside this project's `ListConversations` (`projectId`) conversation IDs$1",
   );
   out = out.replace(
-    /Do not glob across `~\/\.cursor\/projects\/\*\/`\./g,
-    "Do not read chats outside this workspace's matching transcript list.",
+    /Do not glob across `~\/\.cursor\/projects\/\*\/`([.,])/g,
+    "Do not read chats outside this project's `ListConversations` (`projectId`) conversation IDs$1",
   );
 
   // 6. Code playbook default seat phrase (configurable for local profiles via --default-code-seat).

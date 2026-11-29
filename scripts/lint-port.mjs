@@ -51,6 +51,8 @@ const LEFTOVER_CURSOR_PATTERNS = [
   { label: "unreplaced .cursor/skills/", re: /\.cursor\/skills\// },
   { label: "unreplaced ~/.cursor/plugins/", re: /~\/\.cursor\/plugins\// },
   { label: "unreplaced .cursor/worktrees/", re: /\.cursor\/worktrees\// },
+  { label: "unreplaced ~/.cursor/projects/", re: /~\/\.cursor\/projects\// },
+  { label: "unscoped global brain transcript grep", re: /xargs -0 grep -l -F -- <workspace-path>/ },
   { label: "unreplaced pstack-models.mdc", re: /pstack-models\.mdc/ },
   { label: "leftover Claude Code text", re: /\bClaude Code\b/ },
   { label: "leftover agy-tools.md reference", re: /agy-tools\.md/ },
@@ -212,6 +214,78 @@ if (!existsSync(rulePath)) {
   }
   if (!rule.includes("thermos reviewers:") || !rule.includes("session hook:")) {
     fail("pstack/rules/pstack-models.md must define thermos reviewers and session hook defaults");
+  }
+  if (/^arena cross-judge pool:\s*auto\s*$/m.test(rule)) {
+    fail("pstack/rules/pstack-models.md must not overload `auto` on `arena cross-judge pool` (use `auto-other-vendor`)");
+  }
+  if (!/^arena cross-judge pool:\s*auto-other-vendor\s*$/m.test(rule)) {
+    fail("pstack/rules/pstack-models.md must default `arena cross-judge pool` to `auto-other-vendor`");
+  }
+  if (rule.includes("single-vendor fallback")) {
+    fail("pstack/rules/pstack-models.md must skip Phase C on single-vendor accounts instead of running a same-vendor fallback");
+  }
+  for (const token of ["@coordinator", "read_board", "swarm_wait"]) {
+    if (!rule.includes(token)) {
+      fail(`pstack/rules/pstack-models.md must document native swarm collection token ${token}`);
+    }
+  }
+}
+
+// 5b. Hybrid regression checks (transcript scoping, swarm collection, cross-judge, setup idempotency, readonly isolation).
+const adapterPath = join(ROOT, ADAPTER_REL);
+if (!existsSync(adapterPath)) {
+  fail(`missing ${ADAPTER_REL}`);
+} else {
+  const adapter = readFileSync(adapterPath, "utf8");
+  if (adapter.includes("xargs -0 grep -l -F")) {
+    fail("pstack/docs/harness/antigravity.md must not discover transcripts via global brain/ body grep");
+  }
+  for (const token of ["ConversationService/ListConversations", "ANTIGRAVITY_PROJECT_ID", "--noproxy", "@coordinator", "read_board", "swarm_wait", "auto-other-vendor"]) {
+    if (!adapter.includes(token)) {
+      fail(`pstack/docs/harness/antigravity.md missing required hybrid guidance token: ${token}`);
+    }
+  }
+  if (!/\| `readonly: true` \| Prefer `invoke_subagent\(TypeName: "research"\)`/.test(adapter)) {
+    fail("pstack/docs/harness/antigravity.md must prefer `invoke_subagent(TypeName: \"research\")` or isolated swarm workspaces for `readonly: true`");
+  }
+}
+
+const recallPath = join(PLUGIN, "skills", "recall", "SKILL.md");
+if (!existsSync(recallPath)) {
+  fail("missing pstack/skills/recall/SKILL.md");
+} else {
+  const recall = readFileSync(recallPath, "utf8");
+  for (const token of ["ConversationService/ListConversations", "ANTIGRAVITY_PROJECT_ID", "--noproxy"]) {
+    if (!recall.includes(token)) {
+      fail(`pstack/skills/recall/SKILL.md missing project-metadata filtering token: ${token}`);
+    }
+  }
+}
+
+const thermosPath = join(PLUGIN, "skills", "thermos", "SKILL.md");
+if (!existsSync(thermosPath)) {
+  fail("missing pstack/skills/thermos/SKILL.md");
+} else {
+  const thermos = readFileSync(thermosPath, "utf8");
+  if (/swarm[\s\S]*workspace:\s*"inherit"/.test(thermos)) {
+    fail("pstack/skills/thermos/SKILL.md must use an isolated workspace for model-pinned swarm reviewers");
+  }
+  for (const token of ["@coordinator", "read_board", "swarm_wait"]) {
+    if (!thermos.includes(token)) {
+      fail(`pstack/skills/thermos/SKILL.md missing native swarm collection token: ${token}`);
+    }
+  }
+}
+
+const setupPath = join(PLUGIN, "skills", "setup-pstack", "SKILL.md");
+if (!existsSync(setupPath)) {
+  fail("missing pstack/skills/setup-pstack/SKILL.md");
+} else {
+  const setup = readFileSync(setupPath, "utf8");
+  for (const token of ["auto-other-vendor", "stable baseline effort", "never the effort token previously saved"]) {
+    if (!setup.includes(token)) {
+      fail(`pstack/skills/setup-pstack/SKILL.md missing required token: ${token}`);
+    }
   }
 }
 
