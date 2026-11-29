@@ -1,6 +1,6 @@
 # pstack (Antigravity Hybrid)
 
-> **Unofficial community hybrid build.** Built on upstream [pstack](https://github.com/cursor/plugins/tree/main/pstack) (`0.15.48`, MIT, [Lauren Tan / poteto](https://x.com/poteto)), combining `paul-0320/pstack-antigravity`'s native Antigravity integration with `michael-denyer/pstack-claude`'s `SessionStart` routing hook and bundled PR / thermo-nuclear review workflows.
+> **Unofficial community hybrid build.** Built on upstream [pstack](https://github.com/cursor/plugins/tree/main/pstack) (MIT, [Lauren Tan / poteto](https://x.com/poteto); synced upstream version in [`plugin.json`](./plugin.json)), combining `paul-0320/pstack-antigravity`'s native Antigravity integration with `michael-denyer/pstack-claude`'s `SessionStart` routing hook and bundled PR / thermo-nuclear review workflows.
 
 ## What this plugin ships
 

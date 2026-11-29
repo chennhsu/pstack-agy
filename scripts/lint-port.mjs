@@ -109,6 +109,22 @@ for (const full of scanTargets) {
 }
 
 // 2. Manifest checks (pstack/plugin.json only; no duplicate .antigravity-plugin/plugin.json).
+const upstreamManifestPath = join(ROOT, "upstream", "pstack", "plugin.json");
+const upstreamMetaPath = join(ROOT, "upstream", "UPSTREAM.json");
+let upstreamVersion = null;
+if (existsSync(upstreamManifestPath) && existsSync(upstreamMetaPath)) {
+  try {
+    const upPkg = JSON.parse(readFileSync(upstreamManifestPath, "utf8"));
+    const upMeta = JSON.parse(readFileSync(upstreamMetaPath, "utf8"));
+    upstreamVersion = upPkg.version ?? null;
+    if (upPkg.version !== upMeta.version) {
+      fail(`upstream version mismatch: upstream/pstack/plugin.json (${upPkg.version}) != upstream/UPSTREAM.json (${upMeta.version})`);
+    }
+  } catch (err) {
+    fail(`invalid JSON in upstream version metadata: ${err.message}`);
+  }
+}
+
 const manifestPath = join(PLUGIN, "plugin.json");
 if (!existsSync(manifestPath)) {
   fail("missing pstack/plugin.json");
@@ -124,6 +140,11 @@ if (!existsSync(manifestPath)) {
     if (manifest.license !== "MIT") fail(`plugin.json license must be "MIT", got ${JSON.stringify(manifest.license)}`);
     if (!/^\d+\.\d+\.\d+\+agy\.hybrid\.\d+$/.test(manifest.version ?? "")) {
       fail(`plugin.json version ${JSON.stringify(manifest.version)} must match <upstream>+agy.hybrid.<rev>`);
+    } else if (upstreamVersion && !manifest.version.startsWith(`${upstreamVersion}+agy.hybrid.`)) {
+      fail(`plugin.json version ${JSON.stringify(manifest.version)} does not match upstream version ${JSON.stringify(upstreamVersion)}`);
+    }
+    if (/\b\d+\.\d+\.\d+\b/.test(manifest.description ?? "")) {
+      fail(`pstack/plugin.json description must not duplicate a hardcoded upstream version: ${JSON.stringify(manifest.description)}`);
     }
     if (!manifest.logo || !existsSync(join(PLUGIN, manifest.logo))) {
       fail(`plugin.json logo missing on disk: ${JSON.stringify(manifest.logo)}`);
@@ -153,6 +174,14 @@ if (!existsSync(readmePath)) {
   if (!/unofficial/i.test(rm) || !rm.includes("Lauren Tan")) {
     fail("pstack/README.md must declare unofficial hybrid status and credit Lauren Tan");
   }
+  if (/\b\d+\.\d+\.\d+\b/.test(rm)) {
+    fail("pstack/README.md must not duplicate a hardcoded upstream version");
+  }
+}
+
+const rootReadmePath = join(ROOT, "README.md");
+if (existsSync(rootReadmePath) && /\b\d+\.\d+\.\d+\b/.test(readFileSync(rootReadmePath, "utf8"))) {
+  fail("README.md must not duplicate a hardcoded upstream version");
 }
 
 // 4. Antigravity runtime invariants: /swarm rename, bundled hybrid skills, visibility policy.
@@ -224,7 +253,7 @@ if (!existsSync(rulePath)) {
   if (rule.includes("single-vendor fallback")) {
     fail("pstack/rules/pstack-models.md must skip Phase C on single-vendor accounts instead of running a same-vendor fallback");
   }
-  for (const token of ["@coordinator", "read_board", "swarm_wait"]) {
+  for (const token of ["@coordinator", "read_board", "swarm_wait", 'swarm{action:"status"}', "killed", "stopped", "dropped"]) {
     if (!rule.includes(token)) {
       fail(`pstack/rules/pstack-models.md must document native swarm collection token ${token}`);
     }
@@ -240,7 +269,20 @@ if (!existsSync(adapterPath)) {
   if (adapter.includes("xargs -0 grep -l -F")) {
     fail("pstack/docs/harness/antigravity.md must not discover transcripts via global brain/ body grep");
   }
-  for (const token of ["ConversationService/ListConversations", "ANTIGRAVITY_PROJECT_ID", "--noproxy", "@coordinator", "read_board", "swarm_wait", "auto-other-vendor"]) {
+  for (const token of [
+    "ConversationService/ListConversations",
+    "jetski.product.v1.ConversationService",
+    "parentConversationId",
+    "ANTIGRAVITY_PROJECT_ID",
+    "--noproxy",
+    "-fsS",
+    "@coordinator",
+    "read_board",
+    "swarm_wait",
+    "killed",
+    "dropped",
+    "auto-other-vendor",
+  ]) {
     if (!adapter.includes(token)) {
       fail(`pstack/docs/harness/antigravity.md missing required hybrid guidance token: ${token}`);
     }
@@ -255,9 +297,28 @@ if (!existsSync(recallPath)) {
   fail("missing pstack/skills/recall/SKILL.md");
 } else {
   const recall = readFileSync(recallPath, "utf8");
-  for (const token of ["ConversationService/ListConversations", "ANTIGRAVITY_PROJECT_ID", "--noproxy"]) {
+  for (const token of [
+    "ConversationService/ListConversations",
+    "product.v1.ConversationService",
+    "jetski.product.v1.ConversationService",
+    "ANTIGRAVITY_PROJECT_ID:?",
+    "--noproxy",
+    "-fsS",
+  ]) {
     if (!recall.includes(token)) {
       fail(`pstack/skills/recall/SKILL.md missing project-metadata filtering token: ${token}`);
+    }
+  }
+}
+
+const evalPlaybookPath = join(PLUGIN, "skills", "poteto-mode", "playbooks", "eval.md");
+if (!existsSync(evalPlaybookPath)) {
+  fail("missing pstack/skills/poteto-mode/playbooks/eval.md");
+} else {
+  const evalMd = readFileSync(evalPlaybookPath, "utf8");
+  for (const token of ["parentConversationId", "ANTIGRAVITY_CONVERSATION_ID", "metadata.projectId"]) {
+    if (!evalMd.includes(token)) {
+      fail(`pstack/skills/poteto-mode/playbooks/eval.md missing child-transcript scoping token: ${token}`);
     }
   }
 }
@@ -270,9 +331,9 @@ if (!existsSync(thermosPath)) {
   if (/swarm[\s\S]*workspace:\s*"inherit"/.test(thermos)) {
     fail("pstack/skills/thermos/SKILL.md must use an isolated workspace for model-pinned swarm reviewers");
   }
-  for (const token of ["@coordinator", "read_board", "swarm_wait"]) {
+  for (const token of ["@coordinator", "read_board", "swarm_wait", "killed", "partial", "git diff --cached", "git ls-files --others"]) {
     if (!thermos.includes(token)) {
-      fail(`pstack/skills/thermos/SKILL.md missing native swarm collection token: ${token}`);
+      fail(`pstack/skills/thermos/SKILL.md missing required token: ${token}`);
     }
   }
 }
@@ -420,6 +481,38 @@ if (!existsSync(auditScript)) {
     execFileSync("bash", ["-n", auditScript], { stdio: "pipe" });
   } catch (err) {
     fail(`worktree-audit.sh failed bash -n: ${err.stderr?.toString() ?? err.message}`);
+  }
+}
+
+// 8b. Smoke-test builder CLI safety guards (missing --out value, flag swallowing, repo-root/ancestor paths).
+const builderScript = join(ROOT, "scripts", "build-antigravity-pstack.mjs");
+if (existsSync(builderScript)) {
+  const cliTmp = mkdtempSync(join(tmpdir(), "pstack-builder-guard-"));
+  const marker = join(cliTmp, "MARKER.txt");
+  writeFileSync(marker, "keep\n");
+  try {
+    for (const [label, args] of [
+      ["missing --out value", ["--out"]],
+      ["flag-swallowed --out --check", ["--out", "--check"]],
+      ["repo root --out", ["--out", ROOT]],
+      ["repo ancestor --out", ["--out", dirname(ROOT)]],
+      ["missing --extra-overlay value", ["--extra-overlay"]],
+    ]) {
+      let failed = false;
+      try {
+        execFileSync(process.execPath, [builderScript, ...args], { cwd: cliTmp, stdio: "pipe" });
+      } catch {
+        failed = true;
+      }
+      if (!failed) {
+        fail(`build-antigravity-pstack.mjs must reject ${label}`);
+      }
+      if (!existsSync(marker)) {
+        fail(`build-antigravity-pstack.mjs deleted cwd marker during ${label}`);
+      }
+    }
+  } finally {
+    rmSync(cliTmp, { recursive: true, force: true });
   }
 }
 

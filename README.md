@@ -2,7 +2,7 @@
 
 Personal hybrid Antigravity build combining:
 
-- **Base (`paul-0320/pstack-antigravity` on upstream `cursor/plugins/pstack 0.15.48`)**:
+- **Base (`paul-0320/pstack-antigravity` on upstream `cursor/plugins/pstack`, version tracked in [`upstream/UPSTREAM.json`](./upstream/UPSTREAM.json))**:
   - Native built-in `swarm` multi-vendor model panels (`swarm{action:"models", all:true}` + model-pinned seats)
   - `/swarm` renamed to `/pstack-swarm` (zero collision with Antigravity built-in `/swarm`)
   - Explicit `tools: [...]` frontmatter on custom agents (`poteto-agent`, `comment-sicko`)
@@ -18,7 +18,7 @@ Personal hybrid Antigravity build combining:
 
 ```text
 .
-├── upstream/               # Unmodified cursor/plugins/pstack (0.15.48)
+├── upstream/               # Unmodified cursor/plugins/pstack (version in upstream/UPSTREAM.json)
 ├── overlay/                # Unified Antigravity hybrid overlay (base port + SessionStart hook, 10 skills, 4 agents)
 ├── scripts/
 │   ├── build-antigravity-pstack.mjs
