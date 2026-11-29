@@ -25,9 +25,25 @@ if [[ -e "${TARGET_DIR}" ]]; then
 fi
 
 echo "==> Installing hybrid plugin to ${TARGET_DIR}..."
-mkdir -p "$(dirname "${TARGET_DIR}")"
-rm -rf "${TARGET_DIR}"
-cp -R "${ROOT_DIR}/pstack" "${TARGET_DIR}"
+TARGET_PARENT="$(dirname "${TARGET_DIR}")"
+mkdir -p "${TARGET_PARENT}"
+STAGING_DIR="$(mktemp -d "${TARGET_PARENT}/.pstack-staging.XXXXXX")"
+chmod 0755 "${STAGING_DIR}"
+trap 'rm -rf "${STAGING_DIR}"' EXIT
+cp -R "${ROOT_DIR}/pstack/." "${STAGING_DIR}/"
+
+if [[ -e "${TARGET_DIR}" ]]; then
+  OLD_DIR="${TARGET_PARENT}/.pstack-old.$$"
+  mv "${TARGET_DIR}" "${OLD_DIR}"
+  if mv "${STAGING_DIR}" "${TARGET_DIR}"; then
+    rm -rf "${OLD_DIR}"
+  else
+    mv "${OLD_DIR}" "${TARGET_DIR}"
+    exit 1
+  fi
+else
+  mv "${STAGING_DIR}" "${TARGET_DIR}"
+fi
 
 echo "==> Verifying installed plugin with agy plugin validate --strict..."
 agy plugin validate "${TARGET_DIR}" --strict

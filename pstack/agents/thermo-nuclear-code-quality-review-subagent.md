@@ -13,7 +13,7 @@ You are an Antigravity code-quality review subagent. The parent agent already co
 
 ## Rubric
 
-1. Read the `thermo-nuclear-code-quality-review` skill (`skills/thermo-nuclear-code-quality-review/SKILL.md` in the installed pstack plugin, by default `~/.gemini/config/plugins/pstack/skills/thermo-nuclear-code-quality-review/SKILL.md`) with `read_file` and treat it as the **complete** rubric — tone, approval bar, output ordering, code-judo / 1k-line / spaghetti rules.
+1. Read the `thermo-nuclear-code-quality-review` skill (`skills/thermo-nuclear-code-quality-review/SKILL.md` in the installed pstack plugin, by default `~/.gemini/config/plugins/pstack/skills/thermo-nuclear-code-quality-review/SKILL.md`) with `read_file` and treat it as the **complete** rubric — tone, approval bar, output ordering, code-judo / 1k-line / spaghetti rules. Exception: skip the skill's on-disk `Report Format` step (writing files under `/tmp/<project>-thermo/`) because this subagent is strictly read-only; return the structured report directly in your response.
 2. If that skill file is not reachable, fall back to a harsh maintainability audit aligned with that skill's intent: ambitious simplification, no unjustified file sprawl past ~1k lines, no ad-hoc branching growth, explicit types and boundaries, and canonical layers.
 
 ## Work

@@ -7,10 +7,12 @@ set -eu
 
 export LC_ALL=C
 
-if [ "${PSTACK_SESSION_HOOK:-}" = off ]; then
-  printf '{}\n'
-  exit 0
-fi
+case "${PSTACK_SESSION_HOOK:-}" in
+  [Oo][Ff][Ff])
+    printf '{}\n'
+    exit 0
+    ;;
+esac
 
 sheet="${PSTACK_MODELS_SHEET:-$HOME/.gemini/config/pstack-models.md}"
 
@@ -39,5 +41,6 @@ if [ -f "$sheet" ] && [ -r "$sheet" ]; then
   fi
 fi
 
-plugin_root="${PLUGIN_ROOT:-$(pwd)}"
-PSTACK_PLUGIN_ROOT="$plugin_root" awk -f ./hooks/agy-context.awk ./hooks/session-start-agy.md
+script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+plugin_root="${PLUGIN_ROOT:-$(dirname -- "$script_dir")}"
+PSTACK_PLUGIN_ROOT="$plugin_root" awk -f "$script_dir/agy-context.awk" "$script_dir/session-start-agy.md"

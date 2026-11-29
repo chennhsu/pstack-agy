@@ -1,11 +1,11 @@
 ---
 name: setup-pstack
-description: Configure which models pstack uses per role and at what reasoning budget. Detects your available Antigravity models and writes your user drop-in override file at ~/.gemini/config/pstack-models.md. Use for /setup-pstack, "configure pstack models", "pstack budget", or changing pstack's model choices.
+description: Configure which models pstack uses per role, the reasoning budget, and whether the SessionStart auto-routing hook is on or off. Detects your available Antigravity models and writes your user drop-in override file at ~/.gemini/config/pstack-models.md. Use for /setup-pstack, "configure pstack models", "pstack budget", or turning the SessionStart hook on or off.
 ---
 
 # Setup pstack
 
-Write `~/.gemini/config/pstack-models.md`, a user-owned drop-in override file outside the plugin directory that overrides the plugin's default role lines in `rules/pstack-models.md`. Keeping user choices outside `~/.gemini/config/plugins/pstack/` prevents plugin reinstalls or `git pull` updates from overwriting your configuration.
+Write `~/.gemini/config/pstack-models.md`, a user-owned drop-in override file outside the plugin directory that overrides the plugin's default role lines in `rules/pstack-models.md` and controls the `SessionStart` routing hook. Keeping user choices outside `~/.gemini/config/plugins/pstack/` prevents plugin reinstalls or updates from overwriting your configuration.
 
 ## Steps
 
@@ -21,15 +21,16 @@ Never write a real slug you have not confirmed is available. The aliases `inheri
 
 Check whether `~/.gemini/config/pstack-models.md` already exists.
 
-- **If it exists:** Read its `# budget` line and role lines as the current choices. Drop retired role names not listed in step 5 (such as `hardest tasks`, `architect runners`, `reflect tooling`, or `why investigators`), and migrate any `swarm workers` line to `pstack-swarm workers`. Note any dropped or migrated lines.
+- **If it exists:** Read its `# budget` line, role lines, and `session hook` line as the current choices. Drop retired role names not listed in step 5 (such as `hardest tasks`, `architect runners`, `reflect tooling`, or `why investigators`), and migrate any `swarm workers` line to `pstack-swarm workers`. Note any dropped or migrated lines.
 - **If it does not exist:** Build initial proposals from the detected models in step 1:
   - Identify the strongest available slug (at or below `xhigh`) per vendor family in the detected set (for example, Gemini such as `gemini-4-neon-xhigh`, Claude such as `claude-opus-5-5-high`, and GPT if present).
-  - For single-seat roles (`design and plan`, `feature, refactoring`, `bug-fix`, `perf-issue`, `hillclimb`, `pstack-swarm workers`), propose either the top detected coding slug or `inherit-parent`.
+  - For single-seat roles (`design and plan`, `feature, refactoring`, `bug-fix`, `perf-issue`, `hillclimb`, `pstack-swarm workers`, `thermos reviewers`), propose either the top detected coding slug or `inherit-parent`.
   - For `judgment and prose`, propose `inherit-parent`.
   - For panel roles (`arena runners`, `interrogate reviewers`), propose one top detected slug per available vendor family (at least 2 entries; repeat or include `inherit-parent` if only one vendor is entitled).
   - For `arena cross-judge pool`, propose detected slugs from each available vendor family ordered by capability so Arena can always pick a vendor different from the parent session.
+  - Default `session hook` to `on`.
 
-### 3. Budget, map, and confirm
+### 3. Budget, map, hook preference, and confirm
 
 **(a) Ask for a budget.** Use `ask_question` with these exact options, naming the current budget if `~/.gemini/config/pstack-models.md` already records one (or noting that `large` matches the skill defaults):
 
@@ -41,9 +42,11 @@ Check whether `~/.gemini/config/pstack-models.md` already exists.
 
 **(c) Show the roles and confirm.** Show every role with its proposed model, mark any unavailable slug as needing a choice, and list any lines dropped or migrated in step 2. Ask via `ask_question` whether to accept as-is or adjust specific roles, offering the detected slugs (at `xhigh` or below) plus `inherit-parent` and `auto`. Note that panel roles spawn one `swarm` worker per listed entry, while `arena cross-judge pool` picks the first entry from a vendor different from the parent session (`inherit-parent` and `auto` never act as a cross-vendor judge).
 
+**(d) Choose whether the `SessionStart` hook auto-routes tasks.** The plugin's `SessionStart` hook (`hooks/session-start.sh`) injects the `poteto-mode` routing mandate at the start of every new Antigravity session. Ask whether to keep it `on` (default) or turn it `off`. Write the answer as `session hook: on` or `session hook: off`. Note that setting `PSTACK_SESSION_HOOK=off` in the environment overrides the sheet and keeps the hook off.
+
 ### 4. Validate
 
-Every real slug written must appear in the step 1 detected set and sit at `xhigh` or below. `inherit-parent` and `auto` always pass. If any chosen slug is unavailable, stop and ask again.
+Every real slug written must appear in the step 1 detected set and sit at `xhigh` or below. `inherit-parent` and `auto` always pass. `session hook` must be `on` or `off`. If any choice is invalid, stop and ask again.
 
 ### 5. Write the user override file
 
@@ -52,10 +55,11 @@ Write `~/.gemini/config/pstack-models.md` (creating `~/.gemini/config/` if neede
 Shape:
 
 ```markdown
-# pstack user model overrides (Antigravity)
+# pstack user model overrides (Antigravity Hybrid)
 # Lives outside ~/.gemini/config/plugins/pstack/ so plugin updates keep your choices.
 # Delete a line to fall back to the plugin default in rules/pstack-models.md.
 # `inherit-parent` or `auto`: runs on the parent session model (omit `model` on `swarm`).
+# `session hook: off` disables the SessionStart auto-routing hook (PSTACK_SESSION_HOOK=off also disables it).
 # defaults: 3
 # budget: large (xhigh)
 design and plan (architect, multi-phase-plan): <slug-or-inherit-parent>
@@ -68,11 +72,13 @@ pstack-swarm workers: <slug-or-inherit-parent>
 arena runners: <slug-1>, <slug-2>
 interrogate reviewers: <slug-1>, <slug-2>
 arena cross-judge pool: <slug-1>, <slug-2>
+thermos reviewers: <slug-or-inherit-parent>
+session hook: on
 ```
 
 ### 6. Confirm
 
-Tell the user that `~/.gemini/config/pstack-models.md` was written and applies on the next pstack skill invocation or new session. Re-running `/setup-pstack` updates it.
+Tell the user that `~/.gemini/config/pstack-models.md` was written, whether `session hook` is `on` or `off` (mentioning if `PSTACK_SESSION_HOOK=off` is currently set in the environment), and that model changes apply on the next pstack skill invocation while hook changes take effect on the next new session. Re-running `/setup-pstack` updates it.
 
 ### 7. Offer a verification skill (optional)
 

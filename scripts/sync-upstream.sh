@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sync upstream/pstack from cursor/plugins (default: GitHub main) onto the `upstream` vendor branch.
+# Sync upstream/pstack from cursor/plugins (default: GitHub main) on the current branch.
 # Usage: ./scripts/sync-upstream.sh [local-cursor-plugins-dir-or-git-url]
 set -euo pipefail
 
@@ -13,11 +13,7 @@ if [ -n "$(git status --porcelain)" ]; then
   exit 1
 fi
 
-CURRENT_BRANCH="$(git symbolic-ref --short HEAD)"
-if [ "$CURRENT_BRANCH" != "upstream" ]; then
-  echo "Switching to vendor branch 'upstream' (was '$CURRENT_BRANCH')..."
-  git checkout upstream
-fi
+CURRENT_BRANCH="$(git symbolic-ref --short HEAD 2>/dev/null || echo detached)"
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
@@ -49,12 +45,12 @@ cat > "$ROOT/upstream/UPSTREAM.json" <<EOF
 }
 EOF
 
-echo "Synced upstream/pstack to ${UP_VERSION} (${UP_COMMIT}) on branch 'upstream'."
+echo "Synced upstream/pstack to ${UP_VERSION} (${UP_COMMIT}) on branch '${CURRENT_BRANCH}'."
 echo "Next steps:"
-echo "  1. Review changes: git status && git diff --stat"
-echo "  2. Commit on vendor branch: git add upstream && git commit -m 'chore(upstream): sync cursor/plugins pstack ${UP_VERSION}'"
-echo "  3. Merge into main and rebuild:"
-echo "       git checkout main && git merge upstream"
-echo "       # bump version in overlay/plugin.json if needed"
+echo "  1. Review changes: git status && git diff --stat -- upstream"
+echo "  2. Bump version in overlay/plugin.json if needed (format: <upstream>+agy.hybrid.<rev>)"
+echo "  3. Rebuild, validate, and install:"
 echo "       node scripts/build-antigravity-pstack.mjs"
 echo "       node scripts/lint-port.mjs --with-agy"
+echo "       ./scripts/install-local.sh"
+echo "  4. Commit: git add upstream overlay/plugin.json pstack && git commit -m 'chore(upstream): sync pstack ${UP_VERSION} (${UP_COMMIT})'"

@@ -34,17 +34,17 @@ When the model rule is missing and it matters, ask whether the user wants to pic
 
 ## Get set up
 
-1. Install with `/add-plugin pstack` in chat, or from Customize in the sidebar.
+1. Clone `pstack-hybrid` and run `./scripts/install-local.sh` (or run `agy plugin install ./pstack`).
 2. Run [`/setup-pstack`](../setup-pstack/SKILL.md). It asks for a reasoning budget, maps a model to each role, and writes a rule. The rule applies to new chats. Then it offers once each to generate a verification skill and a formal verification skill for the project, unless the project already has one.
 3. Start a real task with `/poteto-mode`, a goal, and a check that can pass or fail.
 
-Installing changes nothing until the user invokes a skill. Only `/setup-pstack` loads from the user's words. The [README](../../README.md) and [guide page 1](../../docs/guide/01-setup.md) have the details. Offer to word their first prompt with them, per [`references/prompting.md`](references/prompting.md).
+In this Antigravity hybrid build, the `SessionStart` hook auto-routes non-trivial tasks into `/poteto-mode` (disable anytime with `session hook: off` in `~/.gemini/config/pstack-models.md` or `PSTACK_SESSION_HOOK=off`), and all 44 workflow skills are model-discoverable while the 24 leaf `principle-*` skills stay hidden. The [README](../../README.md) and [guide page 1](../../docs/guide/01-setup.md) have the details. Offer to word their first prompt with them, per [`references/prompting.md`](references/prompting.md).
 
 If cost is the worry, say where the tokens go and how to spend fewer. pstack spends extra tokens on subagents and review panels. Rerun `/setup-pstack` and pick a smaller budget or cheaper models. A role set to `auto` or `inherit-parent` runs on the chat's model, which saves tokens when the chat runs on Auto or a cheaper model. A shorter panel list runs fewer subagents, one for each entry. Save `/poteto-mode` for work that needs rigor.
 
-pstack is built for Cursor, and this copy is ported to Antigravity. Here each command keeps its plain name, such as `/poteto-mode` or `/pstack-swarm`. The [Antigravity adapter](../../docs/harness/antigravity.md) maps every remaining Cursor name, and any step that needs a Cursor-only feature (such as Bugbot or Cursor Automations) is skipped with a one-line note (`Skipped in Antigravity: <step>. <reason>.`).
+pstack is built for Cursor, and this hybrid copy is ported to Antigravity. Here each command keeps its plain name, such as `/poteto-mode`, `/pstack-swarm`, or `/thermos`. The [Antigravity adapter](../../docs/harness/antigravity.md) maps every remaining Cursor name, and any step that needs a Cursor-only feature (such as Bugbot or Cursor Automations) is skipped with a one-line note (`Skipped in Antigravity: <step>. <reason>.`).
 
-Other tools can read the skills, because they use the Agent Skills format. But most workflow skills, including `/poteto-mode`, `/how`, and `/teach`, spawn Cursor subagents, some with per-role models, and Custom Modes and the `schedule` tool are Cursor features, so those parts may not work there.
+Other tools can read the skills, because they use the Agent Skills format. Workflow skills rely on Antigravity's built-in `swarm`, `invoke_subagent`, and `schedule` tools (or Cursor's equivalents upstream), so those parts may not work outside Antigravity or Cursor.
 
 ## Start a task with `/poteto-mode`
 
@@ -98,6 +98,16 @@ The default answer is `/poteto-mode`, which runs most of the others when its ste
 | Turn what a finished task taught into skill edits | [`/reflect`](../reflect/SKILL.md) |
 | Stop agents from repeating the same mistakes in this repo | [`/correct`](../correct/SKILL.md) |
 | Build a page whose buttons wake a Grok Bot over a webhook | [`/make-bot-ui`](../make-bot-ui/SKILL.md) |
+| Shepherd an open PR to a green, mergeable state (standalone outside poteto-mode) | [`/babysit`](../babysit/SKILL.md) |
+| Strip AI-generated code slop from a branch diff | [`/deslop`](../deslop/SKILL.md) |
+| Diagnose failing PR checks and push focused fixes | [`/fix-ci`](../fix-ci/SKILL.md) |
+| Resolve git merge conflicts non-interactively and re-verify | [`/fix-merge-conflicts`](../fix-merge-conflicts/SKILL.md) |
+| Fetch and prioritize review comments from the active PR | [`/get-pr-comments`](../get-pr-comments/SKILL.md) |
+| Tidy commits, PR descriptions, and reviewer guidance without changing behavior | [`/make-pr-easy-to-review`](../make-pr-easy-to-review/SKILL.md) |
+| Run both thermo-nuclear security/bug and code-quality audits in parallel | [`/thermos`](../thermos/SKILL.md) |
+| Deep diff-scoped security, bug, breaking-change, and devex audit | [`/thermo-nuclear-review`](../thermo-nuclear-review/SKILL.md) |
+| Strict maintainability, abstraction, 1k-line, and code-judo audit | [`/thermo-nuclear-code-quality-review`](../thermo-nuclear-code-quality-review/SKILL.md) |
+| Summarize authored git commits over a time window into a concise update | [`/what-did-i-get-done`](../what-did-i-get-done/SKILL.md) |
 | Find their way around pstack | `/poteto-help` |
 
 If a skill directory next to this one is missing from the table, read its frontmatter and route by its description. The `principle-*` directories are covered under principles below.
@@ -112,8 +122,8 @@ Close calls:
 
 Not in pstack:
 
-- `/deslop`, `control-cli`, and `control-ui` ship in the `cursor-team-kit` plugin.
-- the `schedule` tool and `/agy-customizations` are Cursor built-ins.
+- `control-cli` and `control-ui` are Cursor-only (`cursor-team-kit`); in Antigravity, use `run_command` for CLI verification and `invoke_subagent(TypeName: "browser", Model: "flash")` for UI verification. (`/deslop` and the other PR/thermo-nuclear skills are bundled directly in this hybrid plugin.)
+- The `schedule` tool, `agy-customizations`, and `automation` are Antigravity built-ins, not pstack skills.
 - pstack has no `/orchestrate` skill. If the slash menu shows `/orchestrate`, another plugin provides it.
 
 ## Playbooks and principles
@@ -141,9 +151,9 @@ Principles are one-rule skills that `/poteto-mode` reads and cites in its replie
 | A question got treated as the next step of the last task | Say "new task", or say the turn doesn't need the mode. |
 | A new model choice had no effect | The rule from `/setup-pstack` applies to new chats. Start one. |
 | Runs cost more than expected | See the cost paragraph under Get set up. |
-| A skill didn't load on its own | Only `/setup-pstack` loads from the user's words. The others load when the user types them or when `/poteto-mode` runs them, and it doesn't run every skill. |
+| A skill didn't load on its own | All 44 workflow skills are model-discoverable and the `SessionStart` hook auto-routes non-trivial work into `/poteto-mode`; the 24 leaf `principle-*` skills stay hidden on purpose. Invoke any skill explicitly with `/<name>`, or check whether `session hook: off` or `PSTACK_SESSION_HOOK=off` disabled auto-routing. |
 | Parallel agents overwrote each other | Give each agent its own worktree, or run them as cloud agents, which each get their own machine. |
-| An overnight run moved but finished nothing | the `schedule` tool needs a check that can pass or fail, not a duration. See [guide page 7](../../docs/guide/07-overnight.md). |
+| An overnight run moved but finished nothing | The `schedule` tool needs a check that can pass or fail, not a duration. See [guide page 7](../../docs/guide/07-overnight.md). |
 | The reply claims success from a green build | Ask for the real command, flow, stored value, or profile. That's the prove-it-works principle. |
 
 For a run that drifts, [`references/prompting.md`](references/prompting.md) has one-line steers. [Guide page 10](../../docs/guide/10-recipes-and-pitfalls.md) has more pitfalls and the recipes worth copying.

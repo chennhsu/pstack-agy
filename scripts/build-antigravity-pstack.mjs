@@ -21,7 +21,6 @@ import { fileURLToPath } from "node:url";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const UPSTREAM = join(ROOT, "upstream", "pstack");
 const OVERLAY = join(ROOT, "overlay");
-const HYBRID_OVERLAY = join(ROOT, "extra-overlay");
 const ADAPTER = "docs/harness/antigravity.md";
 const UPSTREAM_GITHUB = "https://github.com/cursor/plugins";
 const COMMAND = "node scripts/build-antigravity-pstack.mjs";
@@ -211,6 +210,7 @@ function applyMechanicalRewrites(relPath, text) {
     /Use the \*\*create-skill\*\* skill \(Cursor's built-in for authoring SKILL\.md files\)\./g,
     "Use Antigravity's built-in **agy-customizations** skill (and **plugin** skill when shipping a plugin) for authoring SKILL.md files.",
   );
+  out = out.replace(/A `create-skill`-style/g, "An `agy-customizations`-style");
   out = out.replace(/Cursor's built-in `create-skill` skill/g, "Antigravity's built-in `agy-customizations` skill");
   out = out.replace(/Cursor's built-in `create-skill`/g, "Antigravity's built-in `agy-customizations`");
   out = out.replace(/`create-skill`/g, "`agy-customizations`");
@@ -219,6 +219,8 @@ function applyMechanicalRewrites(relPath, text) {
     /^- `\/loop` is Cursor's built-in wake mechanism, not a pstack skill\./gm,
     "- The `schedule` tool is Antigravity's built-in wake mechanism, not a pstack skill.",
   );
+  out = out.replace(/Cursor's `\/loop` command/g, "Antigravity's `schedule` tool");
+  out = out.replace(/\| `\/loop` needs /g, "| The `schedule` tool needs ");
   out = out.replace(/Give `\/loop` /g, "Give the `schedule` tool ");
   out = out.replace(/gives `\/loop` /g, "gives the `schedule` tool ");
   out = out.replace(/give `\/loop` /g, "give the `schedule` tool ");
@@ -246,30 +248,78 @@ function applyMechanicalRewrites(relPath, text) {
     `(default ${OPTS.defaultCodeSeat})`,
   );
 
-  // 7. Replace Claude Code install paragraphs in guide/help with Antigravity equivalents.
+  // 7. Replace Cursor / Claude Code install & help sections with Antigravity hybrid equivalents.
   if (relPath === "docs/guide/01-setup.md") {
     out = out.replace(
       /## Install the plugin[\s\S]*?The \[Claude Code adapter\]\(\.\.\/harness\/claude-code\.md\) covers the other differences\./,
       [
         "## Install the plugin",
         "",
-        "In a terminal, clone the Antigravity port repository and install the plugin:",
+        "In a terminal, clone this Antigravity hybrid repository and install the plugin:",
         "",
         "```bash",
-        "git clone https://github.com/paul-0320/pstack-antigravity.git",
-        "agy plugin validate ./pstack-antigravity/pstack --strict",
-        "agy plugin install ./pstack-antigravity/pstack",
+        "git clone https://github.com/chennhsu/pstack-hybrid.git",
+        "cd pstack-hybrid",
+        "./scripts/install-local.sh",
         "agy plugin list",
         "```",
         "",
-        "Antigravity does not prefix plugin commands, so each command in this guide keeps its plain name (such as `/setup-pstack` and `/poteto-mode`, with `/swarm` renamed to `/pstack-swarm`). `/setup-pstack` writes your model choices to `~/.gemini/config/pstack-models.md` outside the plugin folder so updates preserve your settings. The [Antigravity adapter](../harness/antigravity.md) covers every Cursor-to-Antigravity mapping.",
+        "Antigravity does not prefix plugin commands, so each command in this guide keeps its plain name (such as `/setup-pstack`, `/poteto-mode`, and `/thermos`, with `/swarm` renamed to `/pstack-swarm`). `/setup-pstack` writes your model choices and `session hook` preference to `~/.gemini/config/pstack-models.md` outside the plugin folder so updates preserve your settings. The [Antigravity adapter](../harness/antigravity.md) covers every Cursor-to-Antigravity mapping.",
       ].join("\n"),
+    );
+  }
+  if (relPath === "docs/guide/05-build-and-clean.md") {
+    out = out.replace(
+      /`\/deslop` ships in the `cursor-team-kit` plugin, not in pstack\./,
+      "In this Antigravity hybrid build, [`/deslop`](../../skills/deslop/SKILL.md) is bundled directly in the plugin.",
     );
   }
   if (relPath === "skills/poteto-help/SKILL.md") {
     out = out.replace(
+      /1\. Install with `\/add-plugin pstack` in chat, or from Customize in the sidebar\./,
+      "1. Clone `pstack-hybrid` and run `./scripts/install-local.sh` (or run `agy plugin install ./pstack`).",
+    );
+    out = out.replace(
+      /Installing changes nothing until the user invokes a skill\. Only `\/setup-pstack` loads from the user's words\./,
+      "In this Antigravity hybrid build, the `SessionStart` hook auto-routes non-trivial tasks into `/poteto-mode` (disable anytime with `session hook: off` in `~/.gemini/config/pstack-models.md` or `PSTACK_SESSION_HOOK=off`), and all 44 workflow skills are model-discoverable while the 24 leaf `principle-*` skills stay hidden.",
+    );
+    out = out.replace(
       /pstack is built for Cursor, and it also installs in Claude Code[\s\S]*?skipped with a one-line note\./,
-      "pstack is built for Cursor, and this copy is ported to Antigravity. Here each command keeps its plain name, such as `/poteto-mode` or `/pstack-swarm`. The [Antigravity adapter](../../docs/harness/antigravity.md) maps every remaining Cursor name, and any step that needs a Cursor-only feature (such as Bugbot or Cursor Automations) is skipped with a one-line note (`Skipped in Antigravity: <step>. <reason>.`).",
+      "pstack is built for Cursor, and this hybrid copy is ported to Antigravity. Here each command keeps its plain name, such as `/poteto-mode`, `/pstack-swarm`, or `/thermos`. The [Antigravity adapter](../../docs/harness/antigravity.md) maps every remaining Cursor name, and any step that needs a Cursor-only feature (such as Bugbot or Cursor Automations) is skipped with a one-line note (`Skipped in Antigravity: <step>. <reason>.`).",
+    );
+    out = out.replace(
+      /Other tools can read the skills, because they use the Agent Skills format\.[^\n]*/,
+      "Other tools can read the skills, because they use the Agent Skills format. Workflow skills rely on Antigravity's built-in `swarm`, `invoke_subagent`, and `schedule` tools (or Cursor's equivalents upstream), so those parts may not work outside Antigravity or Cursor.",
+    );
+    out = out.replace(
+      /\| Find their way around pstack \| `\/poteto-help` \|/,
+      [
+        "| Shepherd an open PR to a green, mergeable state (standalone outside poteto-mode) | [`/babysit`](../babysit/SKILL.md) |",
+        "| Strip AI-generated code slop from a branch diff | [`/deslop`](../deslop/SKILL.md) |",
+        "| Diagnose failing PR checks and push focused fixes | [`/fix-ci`](../fix-ci/SKILL.md) |",
+        "| Resolve git merge conflicts non-interactively and re-verify | [`/fix-merge-conflicts`](../fix-merge-conflicts/SKILL.md) |",
+        "| Fetch and prioritize review comments from the active PR | [`/get-pr-comments`](../get-pr-comments/SKILL.md) |",
+        "| Tidy commits, PR descriptions, and reviewer guidance without changing behavior | [`/make-pr-easy-to-review`](../make-pr-easy-to-review/SKILL.md) |",
+        "| Run both thermo-nuclear security/bug and code-quality audits in parallel | [`/thermos`](../thermos/SKILL.md) |",
+        "| Deep diff-scoped security, bug, breaking-change, and devex audit | [`/thermo-nuclear-review`](../thermo-nuclear-review/SKILL.md) |",
+        "| Strict maintainability, abstraction, 1k-line, and code-judo audit | [`/thermo-nuclear-code-quality-review`](../thermo-nuclear-code-quality-review/SKILL.md) |",
+        "| Summarize authored git commits over a time window into a concise update | [`/what-did-i-get-done`](../what-did-i-get-done/SKILL.md) |",
+        "| Find their way around pstack | `/poteto-help` |",
+      ].join("\n"),
+    );
+    out = out.replace(
+      /Not in pstack:\n\n- `\/deslop`, `control-cli`, and `control-ui` ship in the `cursor-team-kit` plugin\.\n- .*?\n- pstack has no `\/orchestrate` skill\./,
+      [
+        "Not in pstack:",
+        "",
+        "- `control-cli` and `control-ui` are Cursor-only (`cursor-team-kit`); in Antigravity, use `run_command` for CLI verification and `invoke_subagent(TypeName: \"browser\", Model: \"flash\")` for UI verification. (`/deslop` and the other PR/thermo-nuclear skills are bundled directly in this hybrid plugin.)",
+        "- The `schedule` tool, `agy-customizations`, and `automation` are Antigravity built-ins, not pstack skills.",
+        "- pstack has no `/orchestrate` skill.",
+      ].join("\n"),
+    );
+    out = out.replace(
+      /\| A skill didn't load on its own \| Only `\/setup-pstack` loads from the user's words\. The others load when the user types them or when `\/poteto-mode` runs them, and it doesn't run every skill\. \|/,
+      "| A skill didn't load on its own | All 44 workflow skills are model-discoverable and the `SessionStart` hook auto-routes non-trivial work into `/poteto-mode`; the 24 leaf `principle-*` skills stay hidden on purpose. Invoke any skill explicitly with `/<name>`, or check whether `session hook: off` or `PSTACK_SESSION_HOOK=off` disabled auto-routing. |",
     );
   }
 
@@ -295,6 +345,7 @@ function buildTree() {
   }
 
   const files = new Map();
+  const overlayFiles = new Set();
   const extraOverlayFiles = new Set();
 
   // 1. Copy canonical upstream files, excluding Cursor-only directories and applying mechanical Antigravity rewrites.
@@ -315,20 +366,13 @@ function buildTree() {
     files.set(rel, entry);
   }
 
-  // 2. Apply built-in Antigravity overlay files on top.
+  // 2. Apply unified Antigravity hybrid overlay files on top.
   for (const full of walk(OVERLAY)) {
     const rel = toPosix(relative(OVERLAY, full));
     const entry = readEntry(full);
     if (rel.endsWith(".sh")) entry.executable = true;
     files.set(rel, entry);
-  }
-
-  // 2b. Apply built-in hybrid overlay (extra-overlay/) on top.
-  for (const full of walk(HYBRID_OVERLAY)) {
-    const rel = toPosix(relative(HYBRID_OVERLAY, full));
-    const entry = readEntry(full);
-    if (rel.endsWith(".sh")) entry.executable = true;
-    files.set(rel, entry);
+    overlayFiles.add(rel);
   }
 
   // 3. Apply optional user/local --extra-overlay files on top.
@@ -346,11 +390,12 @@ function buildTree() {
   }
 
   // 3b. Hybrid skill visibility: keep 24 principle-* leaves and unsupported Cursor-only skills hidden,
-  //     expose all other workflow skills so Antigravity can match or route them cleanly.
+  //     expose all other upstream workflow skills so Antigravity can match or route them cleanly.
+  //     Overlay-authored skills keep their own explicit frontmatter visibility.
   if (!OPTS.keepUpstreamVisibility) {
     for (const [path, entry] of files) {
       const m = path.match(/^skills\/([^/]+)\/SKILL\.md$/);
-      if (!m || extraOverlayFiles.has(path)) continue;
+      if (!m || overlayFiles.has(path) || extraOverlayFiles.has(path)) continue;
       const skillName = m[1];
       const shouldHide = skillName.startsWith("principle-") || HIDDEN_SKILLS.has(skillName);
       const text = entry.bytes.toString("utf8");

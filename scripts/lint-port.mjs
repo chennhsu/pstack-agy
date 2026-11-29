@@ -12,7 +12,6 @@ import { fileURLToPath } from "node:url";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const PLUGIN = join(ROOT, "pstack");
 const OVERLAY = join(ROOT, "overlay");
-const HYBRID_OVERLAY = join(ROOT, "extra-overlay");
 const ADAPTER_REL = "pstack/docs/harness/antigravity.md";
 
 const BINARY_EXTS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".ico", ".pdf", ".zip"]);
@@ -55,6 +54,10 @@ const LEFTOVER_CURSOR_PATTERNS = [
   { label: "unreplaced pstack-models.mdc", re: /pstack-models\.mdc/ },
   { label: "leftover Claude Code text", re: /\bClaude Code\b/ },
   { label: "leftover agy-tools.md reference", re: /agy-tools\.md/ },
+  { label: "garbled Cursor schedule rewrite", re: /Cursor's the `schedule`/ },
+  { label: "garbled schedule-as-Cursor text", re: /`schedule` tool.*Cursor (?:built-in|feature)/ },
+  { label: "garbled /agy-customizations slash command", re: /\/agy-customizations\b/ },
+  { label: "unreplaced Cursor /add-plugin install step", re: /\/add-plugin pstack/ },
 ];
 
 function walk(dir) {
@@ -76,11 +79,10 @@ function isBinary(path) {
 const failures = [];
 const fail = (msg) => failures.push(msg);
 
-// 1. Scan pstack/, overlay/, extra-overlay/, and root README.md for leaks or leftover strings.
+// 1. Scan pstack/, overlay/, and root README.md for leaks or leftover strings.
 const scanTargets = [
   ...walk(PLUGIN),
   ...walk(OVERLAY),
-  ...walk(HYBRID_OVERLAY),
   ...(existsSync(join(ROOT, "README.md")) ? [join(ROOT, "README.md")] : []),
 ];
 
@@ -265,6 +267,17 @@ if (!existsSync(hookScript)) {
       fail("hooks/session-start.sh injected stale routing text");
     }
 
+    const outDiffCwd = execFileSync(hookScript, [], {
+      cwd: tmpDir,
+      env: { ...process.env, PLUGIN_ROOT: "", PSTACK_MODELS_SHEET: missingSheet, PSTACK_SESSION_HOOK: "" },
+      encoding: "utf8",
+    });
+    const parsedDiffCwd = JSON.parse(outDiffCwd);
+    const msgDiffCwd = parsedDiffCwd?.injectSteps?.[0]?.systemMessage?.systemMessage ?? "";
+    if (!msgDiffCwd.includes(`${PLUGIN}/skills/poteto-mode/SKILL.md`)) {
+      fail("hooks/session-start.sh failed when invoked from outside plugin root cwd");
+    }
+
     const outEnvOff = execFileSync("./hooks/session-start.sh", [], {
       cwd: PLUGIN,
       env: { ...process.env, PSTACK_MODELS_SHEET: missingSheet, PSTACK_SESSION_HOOK: "off" },
@@ -272,6 +285,15 @@ if (!existsSync(hookScript)) {
     }).trim();
     if (outEnvOff !== "{}") {
       fail(`hooks/session-start.sh with PSTACK_SESSION_HOOK=off must emit "{}", got ${JSON.stringify(outEnvOff)}`);
+    }
+
+    const outEnvOffUpper = execFileSync("./hooks/session-start.sh", [], {
+      cwd: PLUGIN,
+      env: { ...process.env, PSTACK_MODELS_SHEET: missingSheet, PSTACK_SESSION_HOOK: "OFF" },
+      encoding: "utf8",
+    }).trim();
+    if (outEnvOffUpper !== "{}") {
+      fail(`hooks/session-start.sh with PSTACK_SESSION_HOOK=OFF must emit "{}", got ${JSON.stringify(outEnvOffUpper)}`);
     }
 
     const outSheetOff = execFileSync("./hooks/session-start.sh", [], {
@@ -331,8 +353,8 @@ if (!existsSync(auditScript)) {
 if (process.argv.includes("--with-agy")) {
   try {
     execFileSync("agy", ["plugin", "validate", PLUGIN, "--strict"], { stdio: "inherit" });
-  } catch {
-    fail("agy plugin validate ./pstack --strict failed");
+  } catch (err) {
+    fail(`agy plugin validate ./pstack --strict failed: ${err.message}`);
   }
 }
 

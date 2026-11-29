@@ -1,47 +1,23 @@
-# pstack (Unofficial Antigravity Port)
+# pstack (Antigravity Hybrid)
 
-> **Unofficial community port.** Upstream [pstack](https://github.com/cursor/plugins/tree/main/pstack) is created and maintained by [Lauren Tan (poteto)](https://x.com/poteto) under the [MIT License](./LICENSE). This directory is generated from upstream pstack `0.15.48` for Google Antigravity (`agy`), because upstream does not ship an Antigravity harness target.
+> **Unofficial community hybrid build.** Built on upstream [pstack](https://github.com/cursor/plugins/tree/main/pstack) (`0.15.48`, MIT, [Lauren Tan / poteto](https://x.com/poteto)), combining `paul-0320/pstack-antigravity`'s native Antigravity integration with `michael-denyer/pstack-claude`'s `SessionStart` routing hook and bundled PR / thermo-nuclear review workflows.
 
 ## What this plugin ships
 
-- **59 skills** (including `/poteto-mode`, `/architect`, `/arena`, `/interrogate`, `/pstack-swarm`, `/setup-pstack`, `/reframe`, `/sharpen`, `/how`, `/why`, `/unslop`, `/no-comments`, and all 24 `principle-*` skills)
-- **2 subagents** ([`poteto-agent`](./agents/poteto-agent.md) and [`comment-sicko`](./agents/comment-sicko.md))
-- **1 on-demand model rule** ([`rules/pstack-models.md`](./rules/pstack-models.md), `trigger: model_decision`)
-- **1 Antigravity adapter** ([`docs/harness/antigravity.md`](./docs/harness/antigravity.md)) and the full [pstack guide](./docs/guide/README.md)
-
-## Pure Antigravity baseline
-
-This port requires **only Antigravity (`agy`)** — no external CLI wrappers, no hardcoded home paths, and no Cursor-only plugins.
-
-- Parallel workers and multi-vendor panels run natively through Antigravity's built-in `swarm` tool and `invoke_subagent`.
-- Upstream `/swarm` is renamed to `/pstack-swarm` to avoid colliding with Antigravity's built-in `/swarm` command.
-- Cursor-only features (Cursor Automations, Bugbot, `cursor-team-kit`, Cloud Agents) are mapped to Antigravity equivalents or skipped with a one-line note per [`docs/harness/antigravity.md`](./docs/harness/antigravity.md).
-
-## Install
-
-```bash
-git clone https://github.com/paul-0320/pstack-antigravity.git
-agy plugin validate ./pstack-antigravity/pstack --strict
-agy plugin install ./pstack-antigravity/pstack
-agy plugin list
-```
-
-You can also validate the hosted tree before cloning:
-
-```bash
-agy plugin validate https://github.com/paul-0320/pstack-antigravity/tree/main/pstack --strict
-```
+- **69 skills**:
+  - **44 model-discoverable workflow skills**: `/poteto-mode`, `/architect`, `/arena`, `/interrogate`, `/pstack-swarm`, `/setup-pstack`, `/reframe`, `/sharpen`, `/how`, `/why`, `/unslop`, `/no-comments`, plus the 10 bundled PR & audit skills (`/babysit`, `/deslop`, `/fix-ci`, `/fix-merge-conflicts`, `/get-pr-comments`, `/make-pr-easy-to-review`, `/thermos`, `/thermo-nuclear-review`, `/thermo-nuclear-code-quality-review`, `/what-did-i-get-done`) and more.
+  - **24 hidden leaf `principle-*` skills** (`disable-model-invocation: true`, loaded on demand by `poteto-mode` without cluttering the `<skills>` catalog).
+  - **1 hidden reference skill** (`make-bot-ui`, Cursor Automations-only, kept hidden and labeled unsupported in Antigravity).
+- **4 subagents**: [`poteto-agent`](./agents/poteto-agent.md), [`comment-sicko`](./agents/comment-sicko.md), [`thermo-nuclear-review-subagent`](./agents/thermo-nuclear-review-subagent.md), and [`thermo-nuclear-code-quality-review-subagent`](./agents/thermo-nuclear-code-quality-review-subagent.md), each with explicit Antigravity `tools:` frontmatter.
+- **1 on-demand model rule**: [`rules/pstack-models.md`](./rules/pstack-models.md) (`trigger: model_decision`).
+- **1 `SessionStart` routing hook**: [`hooks.json`](./hooks.json) → [`hooks/session-start.sh`](./hooks/session-start.sh) (disable anytime via `session hook: off` in `~/.gemini/config/pstack-models.md` or `PSTACK_SESSION_HOOK=off`).
+- **1 Antigravity adapter** ([`docs/harness/antigravity.md`](./docs/harness/antigravity.md)) and the full [pstack guide](./docs/guide/README.md).
 
 ## Quick start
 
-1. Run [`/setup-pstack`](./skills/setup-pstack/SKILL.md) to detect the models entitled in your Antigravity account (`swarm{action:"models", all:true}` / `agy models`) and pick a reasoning budget (`large`, `medium`, or `small`).
-2. Run [`/poteto-mode`](./skills/poteto-mode/SKILL.md) before any non-trivial engineering task.
-3. New to pstack? Read the [pstack guide](./docs/guide/README.md) or run [`/poteto-help`](./skills/poteto-help/SKILL.md).
-
-### Model configuration (drop-in override)
-
-`/setup-pstack` writes your personal role-to-model choices to `~/.gemini/config/pstack-models.md`, outside the plugin directory. Reinstalling or updating `pstack` never overwrites your model configuration. Without that file, every role falls back safely to `inherit-parent` / `auto` in [`rules/pstack-models.md`](./rules/pstack-models.md).
+1. Run [`/setup-pstack`](./skills/setup-pstack/SKILL.md) to detect entitled models (`swarm{action:"models", all:true}` / `agy models`), pick a reasoning budget (`large`, `medium`, `small`), and set `session hook: on|off` in `~/.gemini/config/pstack-models.md`.
+2. Start any multi-file, design, or debugging task — the `SessionStart` hook routes automatically into `/poteto-mode`, or invoke any workflow skill directly (`/thermos`, `/babysit`, `/arena`, `/interrogate`, `/pstack-swarm`).
 
 ## License
 
-MIT — Copyright (c) 2026 Lauren Tan (upstream `pstack`). See [`LICENSE`](./LICENSE).
+MIT — Upstream `pstack` © 2026 Lauren Tan; `cursor-team-kit` skills © 2026 Cursor; Antigravity port automation and hybrid overlay © 2026 community contributors. See [`LICENSE`](./LICENSE).

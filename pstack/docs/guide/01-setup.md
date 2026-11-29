@@ -4,16 +4,16 @@ In this page you install the plugin, pick which models pstack uses, and run your
 
 ## Install the plugin
 
-In a terminal, clone the Antigravity port repository and install the plugin:
+In a terminal, clone this Antigravity hybrid repository and install the plugin:
 
 ```bash
-git clone https://github.com/paul-0320/pstack-antigravity.git
-agy plugin validate ./pstack-antigravity/pstack --strict
-agy plugin install ./pstack-antigravity/pstack
+git clone https://github.com/chennhsu/pstack-hybrid.git
+cd pstack-hybrid
+./scripts/install-local.sh
 agy plugin list
 ```
 
-Antigravity does not prefix plugin commands, so each command in this guide keeps its plain name (such as `/setup-pstack` and `/poteto-mode`, with `/swarm` renamed to `/pstack-swarm`). `/setup-pstack` writes your model choices to `~/.gemini/config/pstack-models.md` outside the plugin folder so updates preserve your settings. The [Antigravity adapter](../harness/antigravity.md) covers every Cursor-to-Antigravity mapping.
+Antigravity does not prefix plugin commands, so each command in this guide keeps its plain name (such as `/setup-pstack`, `/poteto-mode`, and `/thermos`, with `/swarm` renamed to `/pstack-swarm`). `/setup-pstack` writes your model choices and `session hook` preference to `~/.gemini/config/pstack-models.md` outside the plugin folder so updates preserve your settings. The [Antigravity adapter](../harness/antigravity.md) covers every Cursor-to-Antigravity mapping.
 
 ## Pick your models
 

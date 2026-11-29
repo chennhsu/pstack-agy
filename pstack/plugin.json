@@ -6,6 +6,8 @@
   "author": {
     "name": "Lauren Tan"
   },
+  "homepage": "https://github.com/chennhsu/pstack-hybrid",
+  "repository": "https://github.com/chennhsu/pstack-hybrid",
   "license": "MIT",
   "logo": "assets/logo.png",
   "suggestedPrompts": [

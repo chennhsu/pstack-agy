@@ -2,7 +2,7 @@ name: Sync Upstream pstack
 
 on:
   schedule:
-    # Daily at 03:00 UTC (12:00 KST)
+    # Daily at 03:00 UTC
     - cron: "0 3 * * *"
   workflow_dispatch:
 
@@ -34,6 +34,7 @@ jobs:
         run: |
           set -euo pipefail
           TMP="$(mktemp -d)"
+          trap 'rm -rf "$TMP"' EXIT
           git clone --depth 1 --filter=blob:none --sparse https://github.com/cursor/plugins.git "$TMP/repo"
           git -C "$TMP/repo" sparse-checkout set pstack
           UP_COMMIT="$(git -C "$TMP/repo" rev-parse --short HEAD)"
@@ -61,15 +62,15 @@ jobs:
           }
           EOF
 
-          # Update extra-overlay/plugin.json version: <upstream>+agy.hybrid.1 (or increment rev if upstream version unchanged).
+          # Update overlay/plugin.json version: <upstream>+agy.hybrid.1 (or increment rev if upstream version unchanged).
           NEXT_PORT_VERSION="$(node -e '
             const fs = require("fs");
             const upVer = process.argv[1];
-            const pkg = JSON.parse(fs.readFileSync("extra-overlay/plugin.json", "utf8"));
+            const pkg = JSON.parse(fs.readFileSync("overlay/plugin.json", "utf8"));
             const m = String(pkg.version || "").match(/^(\d+\.\d+\.\d+)\+agy\.hybrid\.(\d+)$/);
             const next = (m && m[1] === upVer) ? `${upVer}+agy.hybrid.${Number(m[2]) + 1}` : `${upVer}+agy.hybrid.1`;
             pkg.version = next;
-            fs.writeFileSync("extra-overlay/plugin.json", JSON.stringify(pkg, null, 2) + "\n");
+            fs.writeFileSync("overlay/plugin.json", JSON.stringify(pkg, null, 2) + "\n");
             console.log(next);
           ' "$UP_VERSION")"
 
@@ -88,6 +89,7 @@ jobs:
             node scripts/build-antigravity-pstack.mjs
             node scripts/build-antigravity-pstack.mjs --check
             node scripts/lint-port.mjs
+            sh -n pstack/hooks/session-start.sh
             bash -n pstack/skills/poteto-mode/scripts/worktree-audit.sh
           } 2>&1 | tee /tmp/sync-build.log
 
@@ -119,7 +121,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
           git checkout -B "$BRANCH"
-          git add upstream extra-overlay/plugin.json pstack
+          git add upstream overlay/plugin.json pstack
           git commit -m "chore(upstream): sync pstack ${{ steps.fetch.outputs.up_version }} (${{ steps.fetch.outputs.up_commit }})"
           git push --force origin "$BRANCH"
 
