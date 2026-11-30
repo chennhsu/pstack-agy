@@ -10,9 +10,11 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -95,6 +97,8 @@ function assertSafeOutDir(outDir, extraOverlay = null) {
 function resolveOutputTargets(outDir, files) {
   const outRoot = canonicalTargetLocation(outDir);
   const targets = [];
+  const fileSet = new Set();
+  const parentDirs = new Map();
   for (const [rel, entry] of files) {
     if (!rel || typeof rel !== "string" || rel.includes("\0") || isAbsolute(rel) || posix.isAbsolute(rel)) {
       throw new Error(`Refusing to write unsafe output path outside ${outDir}: ${rel}`);
@@ -110,7 +114,19 @@ function resolveOutputTargets(outDir, files) {
     if (!isStrictlyInside(outRoot, dest)) {
       throw new Error(`Refusing to write unsafe output path outside ${outDir}: ${rel}`);
     }
-    targets.push({ rel, dest, entry });
+    fileSet.add(rel);
+    for (let i = 1; i < segments.length; i++) {
+      const dirPrefix = segments.slice(0, i).join("/");
+      if (!parentDirs.has(dirPrefix)) {
+        parentDirs.set(dirPrefix, rel);
+      }
+    }
+    targets.push({ rel, segments, dest, entry });
+  }
+  for (const [dirPrefix, descendantRel] of parentDirs) {
+    if (fileSet.has(dirPrefix)) {
+      throw new Error(`Output path conflict: file "${dirPrefix}" collides with parent directory of "${descendantRel}"`);
+    }
   }
   return { outRoot, targets };
 }
@@ -718,6 +734,7 @@ function buildTree() {
 }
 
 const { files, skillCount, wrappedCount } = buildTree();
+const { outRoot, targets } = resolveOutputTargets(OPTS.outDir, files);
 
 if (OPTS.check) {
   const onDisk = new Map(
@@ -736,12 +753,54 @@ if (OPTS.check) {
   }
   console.log(`OK ${OPTS.outDir} is up to date (${files.size} files, ${skillCount} skills, ${wrappedCount} with adapter pointer).`);
 } else {
-  const { outRoot, targets } = resolveOutputTargets(OPTS.outDir, files);
-  rmSync(outRoot, { recursive: true, force: true });
-  for (const { dest, entry: { bytes, executable } } of targets) {
-    mkdirSync(dirname(dest), { recursive: true });
-    writeFileSync(dest, bytes);
-    chmodSync(dest, executable ? 0o755 : 0o644);
+  const outParent = dirname(outRoot);
+  const outName = basename(outRoot);
+  mkdirSync(outParent, { recursive: true });
+  const stageDir = mkdtempSync(join(outParent, `.${outName}.stage-`));
+  let backupDir = null;
+  let swapped = false;
+  try {
+    for (const { rel, segments, entry: { bytes, executable } } of targets) {
+      const stageDest = resolve(stageDir, ...segments);
+      if (!isStrictlyInside(stageDir, stageDest)) {
+        throw new Error(`Refusing to write unsafe staged path outside ${stageDir}: ${rel}`);
+      }
+      mkdirSync(dirname(stageDest), { recursive: true });
+      writeFileSync(stageDest, bytes);
+      chmodSync(stageDest, executable ? 0o755 : 0o644);
+    }
+    let outExists = false;
+    try {
+      lstatSync(outRoot);
+      outExists = true;
+    } catch (err) {
+      if (err?.code !== "ENOENT") throw err;
+    }
+    if (outExists) {
+      backupDir = join(outParent, `.${outName}.backup-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`);
+      renameSync(outRoot, backupDir);
+    }
+    try {
+      renameSync(stageDir, outRoot);
+      swapped = true;
+    } catch (swapErr) {
+      if (backupDir) {
+        try {
+          renameSync(backupDir, outRoot);
+        } catch {
+          // Best-effort rollback; rethrow the original swap failure.
+        }
+      }
+      throw swapErr;
+    }
+    if (backupDir) {
+      rmSync(backupDir, { recursive: true, force: true });
+    }
+  } catch (err) {
+    if (!swapped) {
+      rmSync(stageDir, { recursive: true, force: true });
+    }
+    throw err;
   }
   console.log(`Built ${OPTS.outDir} (${files.size} files, ${skillCount} skills, ${wrappedCount} with adapter pointer).`);
 }

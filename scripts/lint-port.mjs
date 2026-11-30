@@ -397,6 +397,9 @@ if (!existsSync(thermosPath)) {
     "baseRefOid",
     "headRefOid",
     "git cat-file -e <baseRefOid>^{commit}",
+    "git merge-base <baseRefOid> <headRefOid>",
+    "--is-shallow-repository",
+    "--deepen=",
     "git diff <baseRefOid>...<headRefOid>",
     "git show <headRefOid>:<path>",
     "refs/remotes/origin/",
@@ -784,25 +787,102 @@ if (existsSync(builderScript)) {
     } finally {
       unlinkSync(checkSymlink);
     }
+
+    // Verify file-vs-directory collision in overlay is rejected before touching previous successful output and leaves no temp staging dirs.
+    const collideOverlay = join(sandboxTmp, "collide-overlay");
+    const atomicParent = join(sandboxTmp, "atomic-parent");
+    const atomicOut = join(atomicParent, "out");
+    mkdirSync(collideOverlay, { recursive: true });
+    mkdirSync(atomicParent, { recursive: true });
+    writeFileSync(join(collideOverlay, "profile.txt"), "keep\n");
+    try {
+      execFileSync(process.execPath, [copyBuilder, "--extra-overlay", collideOverlay, "--out", atomicOut], {
+        cwd: callerCwd,
+        encoding: "utf8",
+        stdio: "pipe",
+      });
+      if (!existsSync(join(atomicOut, "profile.txt")) || !existsSync(join(atomicOut, "plugin.json"))) {
+        fail("build-antigravity-pstack.mjs initial build for collision test did not produce profile.txt and plugin.json");
+      }
+      mkdirSync(join(collideOverlay, "plugin.json"), { recursive: true });
+      writeFileSync(join(collideOverlay, "plugin.json", "conflict.txt"), "boom\n");
+      assertRejected(
+        "file-vs-directory collision in --extra-overlay",
+        ["--extra-overlay", collideOverlay, "--out", atomicOut],
+        /Output path conflict:.*"plugin\.json".*"plugin\.json\/conflict\.txt"/,
+        [join(atomicOut, "profile.txt")],
+      );
+      if (!existsSync(join(atomicOut, "plugin.json"))) {
+        fail("build-antigravity-pstack.mjs lost previous plugin.json after collision failure");
+      }
+      const leftoverEntries = readdirSync(atomicParent).filter((n) => n !== "out");
+      if (leftoverEntries.length > 0) {
+        fail(`build-antigravity-pstack.mjs left temporary staging/backup entries after collision failure: ${leftoverEntries.join(", ")}`);
+      }
+      assertRejected(
+        "file-vs-directory collision during --check",
+        ["--check", "--extra-overlay", collideOverlay, "--out", atomicOut],
+        /Output path conflict:.*"plugin\.json".*"plugin\.json\/conflict\.txt"/,
+      );
+    } catch (err) {
+      fail(`build-antigravity-pstack.mjs collision/atomic test setup failed: ${err.stderr?.toString() || err.message}`);
+    }
   } finally {
     rmSync(sandboxTmp, { recursive: true, force: true });
   }
 }
 
-// 8c. Validate sync-upstream workflow safety (no shell injection, valid bash syntax, no force-push overwrite).
+// 8c. Validate sync-upstream workflow safety (privilege separation, no shell injection, valid bash syntax, safe branch updates).
 const syncWorkflowPath = join(ROOT, ".github", "workflows", "sync-upstream.yml");
 if (!existsSync(syncWorkflowPath)) {
   fail("missing .github/workflows/sync-upstream.yml");
 } else {
   const wfText = readFileSync(syncWorkflowPath, "utf8");
-  if (/git\s+push\b[^\n]*(?:--force|-f\b)/.test(wfText)) {
-    fail(".github/workflows/sync-upstream.yml must not force-push over sync PR branches");
+  if (/(?:git|git_remote)\s+push\b[^\n]*(?:--force(?![-\w])|-f\b)/.test(wfText)) {
+    fail(".github/workflows/sync-upstream.yml must not use unconditional git push --force/-f");
+  }
+  if (!/^permissions:\s*\{\}\s*$/m.test(wfText)) {
+    fail(".github/workflows/sync-upstream.yml must declare top-level permissions: {}");
+  }
+  const checkoutBlocks = wfText.match(/uses:\s*actions\/checkout@[\s\S]*?(?=\n\s*- name:|\n\s{2}[a-z0-9_-]+:|\s*$)/g) ?? [];
+  if (checkoutBlocks.length < 2) {
+    fail(".github/workflows/sync-upstream.yml must use separate prepare and publish checkouts");
+  }
+  for (const blk of checkoutBlocks) {
+    if (!/persist-credentials:\s*false/.test(blk)) {
+      fail(".github/workflows/sync-upstream.yml checkout step must set persist-credentials: false");
+    }
+  }
+  const prepareSection = wfText.match(/\n  prepare:\n([\s\S]*?)\n  publish:\n/)?.[1] ?? "";
+  if (!prepareSection) {
+    fail(".github/workflows/sync-upstream.yml must separate read-only prepare and write-scoped publish jobs");
+  } else {
+    if (/:\s*write\b/.test(prepareSection)) {
+      fail(".github/workflows/sync-upstream.yml prepare job must not declare write permissions");
+    }
+    const buildStep = prepareSection.match(/- name: Rebuild and lint Antigravity plugin[\s\S]*?(?=\n      - name:|$)/)?.[0] ?? "";
+    if (!buildStep || buildStep.includes("GH_TOKEN")) {
+      fail(".github/workflows/sync-upstream.yml prepare build step must run without GH_TOKEN");
+    }
+  }
+  const publishSection = wfText.match(/\n  publish:\n([\s\S]*)$/)?.[1] ?? "";
+  if (!publishSection || !/needs:\s*prepare\b/.test(publishSection)) {
+    fail(".github/workflows/sync-upstream.yml publish job must depend on prepare");
+  } else {
+    const validateStep = publishSection.match(/- name: Validate staged payload[\s\S]*?(?=\n      - name:|$)/)?.[0] ?? "";
+    if (!validateStep || validateStep.includes("GH_TOKEN")) {
+      fail(".github/workflows/sync-upstream.yml publish payload validation step must run without GH_TOKEN");
+    }
   }
   for (const token of [
     "isSymbolicLink()",
     "/^\\d+\\.\\d+\\.\\d+$/",
-    "isCrossRepository == false",
+    "isCrossRepository === false",
     "git merge-base --is-ancestor",
+    "create_pr_only",
+    "replace_merged_branch",
+    "--force-with-lease=refs/heads/${BRANCH}:${EXPECTED_REMOTE_OID}",
+    "use_main_builder_if_unmodified",
   ]) {
     if (!wfText.includes(token)) {
       fail(`.github/workflows/sync-upstream.yml missing required safety guard token: ${token}`);
