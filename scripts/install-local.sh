@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Rebuild, strictly validate, back up existing ~/.gemini/config/plugins/pstack,
-# and install the generated pstack-hybrid plugin.
+# and install the generated pstack-agy plugin.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -47,4 +47,4 @@ fi
 
 echo "==> Verifying installed plugin with agy plugin validate --strict..."
 agy plugin validate "${TARGET_DIR}" --strict
-echo "Done. Installed pstack-hybrid to ${TARGET_DIR}."
+echo "Done. Installed pstack-agy to ${TARGET_DIR}."

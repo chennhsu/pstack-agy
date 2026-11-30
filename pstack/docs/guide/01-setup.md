@@ -7,8 +7,8 @@ In this page you install the plugin, pick which models pstack uses, and run your
 In a terminal, clone this Antigravity hybrid repository and install the plugin:
 
 ```bash
-git clone https://github.com/chennhsu/pstack-hybrid.git
-cd pstack-hybrid
+git clone https://github.com/chennhsu/pstack-agy.git
+cd pstack-agy
 ./scripts/install-local.sh
 agy plugin list
 ```

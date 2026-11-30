@@ -400,8 +400,8 @@ function applyMechanicalRewrites(relPath, text) {
         "In a terminal, clone this Antigravity hybrid repository and install the plugin:",
         "",
         "```bash",
-        "git clone https://github.com/chennhsu/pstack-hybrid.git",
-        "cd pstack-hybrid",
+        "git clone https://github.com/chennhsu/pstack-agy.git",
+        "cd pstack-agy",
         "./scripts/install-local.sh",
         "agy plugin list",
         "```",
@@ -419,7 +419,7 @@ function applyMechanicalRewrites(relPath, text) {
   if (relPath === "skills/poteto-help/SKILL.md") {
     out = out.replace(
       /1\. Install with `\/add-plugin pstack` in chat, or from Customize in the sidebar\./,
-      "1. Clone `pstack-hybrid` and run `./scripts/install-local.sh` (or run `agy plugin install ./pstack`).",
+      "1. Clone `pstack-agy` and run `./scripts/install-local.sh` (or run `agy plugin install ./pstack`).",
     );
     out = out.replace(
       /Installing changes nothing until the user invokes a skill\. Only `\/setup-pstack` loads from the user's words\./,

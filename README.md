@@ -1,4 +1,4 @@
-# pstack-hybrid (Antigravity)
+# pstack-agy (Antigravity)
 
 Personal hybrid Antigravity build combining:
 
