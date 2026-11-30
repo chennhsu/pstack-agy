@@ -15,7 +15,7 @@
 
 ## Quick start
 
-1. Install from [chennhsu/pstack-agy](https://github.com/chennhsu/pstack-agy) by running `./scripts/install-local.sh` (or `agy plugin install ./pstack`).
+1. Install directly with `agy plugin install https://github.com/chennhsu/pstack-agy` (or clone [chennhsu/pstack-agy](https://github.com/chennhsu/pstack-agy) and run `./scripts/install-local.sh`).
 2. Run [`/setup-pstack`](./skills/setup-pstack/SKILL.md) to detect entitled models (`swarm{action:"models", all:true}` / `agy models`), pick a reasoning budget (`large`, `medium`, `small`), and set `session hook: on|off` in `~/.gemini/config/pstack-models.md`.
 3. Start any multi-file, design, or debugging task — the `SessionStart` hook routes automatically into `/poteto-mode`, or invoke any workflow skill directly (`/thermos`, `/babysit`, `/arena`, `/interrogate`, `/pstack-swarm`).
 
