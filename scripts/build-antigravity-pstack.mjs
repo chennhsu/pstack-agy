@@ -16,7 +16,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { basename, dirname, isAbsolute, join, posix, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -44,20 +44,33 @@ function canonicalPath(p) {
 
 function isSameOrAncestor(candidate, target) {
   const rel = relative(candidate, target);
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
 
-function assertSafeOutDir(outDir) {
+function pathsOverlap(a, b) {
+  return isSameOrAncestor(a, b) || isSameOrAncestor(b, a);
+}
+
+function assertSafeOutDir(outDir, extraOverlay = null) {
   const target = canonicalPath(outDir);
-  const protectedPaths = [
-    ROOT,
+  const repoRoot = canonicalPath(ROOT);
+  if (isSameOrAncestor(target, repoRoot)) {
+    throw new Error(`Refusing to delete unsafe --out directory: ${outDir}`);
+  }
+
+  const protectedSourceDirs = [
+    join(ROOT, "upstream"),
     UPSTREAM,
     OVERLAY,
     join(ROOT, "scripts"),
     join(ROOT, ".git"),
-  ].map((p) => canonicalPath(p));
-  for (const protectedPath of protectedPaths) {
-    if (isSameOrAncestor(target, protectedPath)) {
+    join(ROOT, ".github"),
+  ];
+  if (extraOverlay) {
+    protectedSourceDirs.push(extraOverlay);
+  }
+  for (const protectedPath of protectedSourceDirs.map((p) => canonicalPath(p))) {
+    if (pathsOverlap(target, protectedPath)) {
       throw new Error(`Refusing to delete unsafe --out directory: ${outDir}`);
     }
   }
@@ -92,7 +105,7 @@ function parseArgs(argv) {
 
 const OPTS = parseArgs(process.argv.slice(2));
 if (!OPTS.check) {
-  assertSafeOutDir(OPTS.outDir);
+  assertSafeOutDir(OPTS.outDir, OPTS.extraOverlay);
 }
 
 const EXCLUDED_TOP_LEVEL = new Set([
@@ -271,7 +284,7 @@ function applyMechanicalRewrites(relPath, text) {
   // 5. Transcript path guidance (Antigravity stores one folder per conversation; filter by project metadata first).
   out = out.replace(
     /Transcripts live at `~\/\.cursor\/projects\/<slug>\/agent-transcripts\/<uuid>\/<uuid>\.jsonl`, where `<slug>` is the workspace path with the leading slash dropped and each "\/" turned into "-" \(so `\/Users\/you\/proj` becomes `Users-you-proj`\)\. Every line is one chat message\./g,
-    "Transcripts live at `${ANTIGRAVITY_APP_DATA_DIR:-~/.gemini/antigravity}/brain/<conversation-id>/.system_generated/logs/transcript.jsonl` (and `~/.gemini/antigravity-cli/brain/<conversation-id>/.system_generated/logs/transcript.jsonl` for CLI sessions), one folder per conversation with no workspace header inside the file. Never scan global `brain/` transcripts with `grep` over message bodies (substring matches pull in prefix-colliding workspaces and unrelated chats that merely mention this path). Filter conversation IDs by project metadata first using Antigravity's `ConversationService/ListConversations` endpoint (`product.v1.ConversationService` on Desktop, `jetski.product.v1.ConversationService` on Antigravity CLI; check the active host's built-in `conversations` skill if different) with a non-empty `projectId: \"$ANTIGRAVITY_PROJECT_ID\"` (`: \"${ANTIGRAVITY_LS_ADDRESS:?missing ANTIGRAVITY_LS_ADDRESS}\" \"${ANTIGRAVITY_CSRF_TOKEN:?missing ANTIGRAVITY_CSRF_TOKEN}\" \"${ANTIGRAVITY_PROJECT_ID:?missing ANTIGRAVITY_PROJECT_ID}\" && case \"${ANTIGRAVITY_APP_DATA_DIR:-}:${ANTIGRAVITY_AGENTAPI_EXE:-}\" in *antigravity-cli*) SVC=jetski.product.v1.ConversationService;; *) SVC=product.v1.ConversationService;; esac && curl --noproxy '*' -fsS -X POST \"http://$ANTIGRAVITY_LS_ADDRESS/$SVC/ListConversations\" -H \"Content-Type: application/json\" -H \"Connect-Protocol-Version: 1\" -H \"x-antigravity-csrf-token: $ANTIGRAVITY_CSRF_TOKEN\" -d '{\"pageSize\": 100, \"projectId\": \"'\"$ANTIGRAVITY_PROJECT_ID\"'\"}'`, paging via `nextPageToken`, and rerunning only that call outside the sandbox if the localhost port is blocked; note `ListConversations` omits agent-started child conversations unless `parentConversationId` is set), then read only the matching IDs' `transcript.jsonl` files. If `ANTIGRAVITY_PROJECT_ID` or `ConversationService` is unavailable, tell the user project-metadata filtering could not run and ask before scanning transcripts outside this session. Every line is one chat message.",
+    "Transcripts live at `${ANTIGRAVITY_APP_DATA_DIR:-~/.gemini/antigravity}/brain/<conversation-id>/.system_generated/logs/transcript.jsonl` (and `~/.gemini/antigravity-cli/brain/<conversation-id>/.system_generated/logs/transcript.jsonl` for CLI sessions), one folder per conversation with no workspace header inside the file. Never scan global `brain/` transcripts with `grep` over message bodies (substring matches pull in prefix-colliding workspaces and unrelated chats that merely mention this path). Filter conversation IDs by project metadata first using Antigravity's `ConversationService/ListConversations` endpoint (`product.v1.ConversationService` on Desktop, `jetski.product.v1.ConversationService` on Antigravity CLI; check the active host's built-in `conversations` skill if different) with a non-empty `projectId: \"$ANTIGRAVITY_PROJECT_ID\"` (`: \"${ANTIGRAVITY_LS_ADDRESS:?missing ANTIGRAVITY_LS_ADDRESS}\" \"${ANTIGRAVITY_CSRF_TOKEN:?missing ANTIGRAVITY_CSRF_TOKEN}\" \"${ANTIGRAVITY_PROJECT_ID:?missing ANTIGRAVITY_PROJECT_ID}\" && case \"${ANTIGRAVITY_APP_DATA_DIR:-}:${ANTIGRAVITY_AGENTAPI_EXE:-}\" in *antigravity-cli*) SVC=jetski.product.v1.ConversationService;; *) SVC=product.v1.ConversationService;; esac && curl --noproxy '*' -fsS -X POST \"http://$ANTIGRAVITY_LS_ADDRESS/$SVC/ListConversations\" -H \"Content-Type: application/json\" -H \"Connect-Protocol-Version: 1\" -H \"x-antigravity-csrf-token: $ANTIGRAVITY_CSRF_TOKEN\" -d '{\"pageSize\": 100, \"projectId\": \"'\"$ANTIGRAVITY_PROJECT_ID\"'\"}'`, paging via `nextPageToken`, and rerunning only that call outside the sandbox if the localhost port is blocked; note `ListConversations` omits agent-started child conversations unless `parentConversationId` is also set alongside `projectId: \"$ANTIGRAVITY_PROJECT_ID\"`, and always verify `metadata.projectId` matches `$ANTIGRAVITY_PROJECT_ID`), then read only the matching IDs' `transcript.jsonl` files. If `ANTIGRAVITY_PROJECT_ID` or `ConversationService` is unavailable, tell the user project-metadata filtering could not run and ask before scanning transcripts outside this session. Every line is one chat message.",
   );
   if (relPath === "skills/poteto-mode/playbooks/eval.md") {
     out = out.replace(
@@ -281,11 +294,11 @@ function applyMechanicalRewrites(relPath, text) {
   }
   out = out.replace(
     /Don't glob across `~\/\.cursor\/projects\/\*\/`([.,])/g,
-    "Don't read chats outside this project's `ListConversations` (`projectId`, or `parentConversationId` for agent-started child sessions) conversation IDs$1",
+    "Don't read chats outside this project's `ListConversations` conversation IDs (filter by `projectId: \"$ANTIGRAVITY_PROJECT_ID\"`, and for agent-started child sessions pass both `parentConversationId` and `projectId: \"$ANTIGRAVITY_PROJECT_ID\"` and verify `metadata.projectId` matches `$ANTIGRAVITY_PROJECT_ID`)$1",
   );
   out = out.replace(
     /Do not glob across `~\/\.cursor\/projects\/\*\/`([.,])/g,
-    "Do not read chats outside this project's `ListConversations` (`projectId`, or `parentConversationId` for agent-started child sessions) conversation IDs$1",
+    "Do not read chats outside this project's `ListConversations` conversation IDs (filter by `projectId: \"$ANTIGRAVITY_PROJECT_ID\"`, and for agent-started child sessions pass both `parentConversationId` and `projectId: \"$ANTIGRAVITY_PROJECT_ID\"` and verify `metadata.projectId` matches `$ANTIGRAVITY_PROJECT_ID`)$1",
   );
 
   // 6. Code playbook default seat phrase (configurable for local profiles via --default-code-seat).

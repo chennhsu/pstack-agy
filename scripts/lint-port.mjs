@@ -4,7 +4,7 @@
 // visibility regressions, agent frontmatter gaps, hook contract issues, and manifest defects.
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -253,7 +253,19 @@ if (!existsSync(rulePath)) {
   if (rule.includes("single-vendor fallback")) {
     fail("pstack/rules/pstack-models.md must skip Phase C on single-vendor accounts instead of running a same-vendor fallback");
   }
-  for (const token of ["@coordinator", "read_board", "swarm_wait", 'swarm{action:"status"}', "killed", "stopped", "dropped"]) {
+  for (const token of [
+    "@coordinator",
+    "@coordinator [stall]",
+    "swarm_monitor",
+    "TimerCondition",
+    "[done]",
+    "read_board",
+    "swarm_wait",
+    'swarm{action:"status"}',
+    "killed",
+    "stopped",
+    "dropped",
+  ]) {
     if (!rule.includes(token)) {
       fail(`pstack/rules/pstack-models.md must document native swarm collection token ${token}`);
     }
@@ -274,9 +286,14 @@ if (!existsSync(adapterPath)) {
     "jetski.product.v1.ConversationService",
     "parentConversationId",
     "ANTIGRAVITY_PROJECT_ID",
+    "never query `parentConversationId` without",
     "--noproxy",
     "-fsS",
     "@coordinator",
+    "@coordinator [stall]",
+    "swarm_monitor",
+    "TimerCondition",
+    "[done]",
     "read_board",
     "swarm_wait",
     "killed",
@@ -302,6 +319,8 @@ if (!existsSync(recallPath)) {
     "product.v1.ConversationService",
     "jetski.product.v1.ConversationService",
     "ANTIGRAVITY_PROJECT_ID:?",
+    "alongside `projectId:",
+    "metadata.projectId",
     "--noproxy",
     "-fsS",
   ]) {
@@ -323,6 +342,27 @@ if (!existsSync(evalPlaybookPath)) {
   }
 }
 
+for (const relWorkflow of [
+  "skills/automate-me/SKILL.md",
+  "skills/poteto-mode/playbooks/session-pickup.md",
+  "skills/show-me-your-work/SKILL.md",
+]) {
+  const workflowPath = join(PLUGIN, relWorkflow);
+  if (!existsSync(workflowPath)) {
+    fail(`missing pstack/${relWorkflow}`);
+  } else {
+    const workflowMd = readFileSync(workflowPath, "utf8");
+    if (workflowMd.includes("`projectId`, or `parentConversationId`")) {
+      fail(`pstack/${relWorkflow} must not allow querying child sessions by parentConversationId without projectId`);
+    }
+    for (const token of ['pass both `parentConversationId` and `projectId: "$ANTIGRAVITY_PROJECT_ID"`', "metadata.projectId"]) {
+      if (!workflowMd.includes(token)) {
+        fail(`pstack/${relWorkflow} missing required child-transcript project filter token: ${token}`);
+      }
+    }
+  }
+}
+
 const thermosPath = join(PLUGIN, "skills", "thermos", "SKILL.md");
 if (!existsSync(thermosPath)) {
   fail("missing pstack/skills/thermos/SKILL.md");
@@ -331,7 +371,24 @@ if (!existsSync(thermosPath)) {
   if (/swarm[\s\S]*workspace:\s*"inherit"/.test(thermos)) {
     fail("pstack/skills/thermos/SKILL.md must use an isolated workspace for model-pinned swarm reviewers");
   }
-  for (const token of ["@coordinator", "read_board", "swarm_wait", "killed", "partial", "git diff --cached", "git ls-files --others"]) {
+  for (const token of [
+    "@coordinator",
+    "@coordinator [stall]",
+    "swarm_monitor",
+    "TimerCondition",
+    "[done]",
+    "read_board",
+    "swarm_wait",
+    "killed",
+    "partial",
+    "git diff --cached",
+    "git ls-files --others",
+    "gh pr diff",
+    "baseRefOid",
+    "headRefOid",
+    "refs/remotes/origin/",
+    "git rev-parse --verify",
+  ]) {
     if (!thermos.includes(token)) {
       fail(`pstack/skills/thermos/SKILL.md missing required token: ${token}`);
     }
@@ -484,35 +541,129 @@ if (!existsSync(auditScript)) {
   }
 }
 
-// 8b. Smoke-test builder CLI safety guards (missing --out value, flag swallowing, repo-root/ancestor paths).
+// 8b. Smoke-test builder CLI safety guards inside an isolated disposable copy of the repo.
 const builderScript = join(ROOT, "scripts", "build-antigravity-pstack.mjs");
 if (existsSync(builderScript)) {
-  const cliTmp = mkdtempSync(join(tmpdir(), "pstack-builder-guard-"));
-  const marker = join(cliTmp, "MARKER.txt");
-  writeFileSync(marker, "keep\n");
+  const sandboxTmp = mkdtempSync(join(tmpdir(), "pstack-builder-guard-"));
   try {
-    for (const [label, args] of [
-      ["missing --out value", ["--out"]],
-      ["flag-swallowed --out --check", ["--out", "--check"]],
-      ["repo root --out", ["--out", ROOT]],
-      ["repo ancestor --out", ["--out", dirname(ROOT)]],
-      ["missing --extra-overlay value", ["--extra-overlay"]],
-    ]) {
+    const disposableParent = join(sandboxTmp, "parent");
+    const repoCopy = join(disposableParent, "repo");
+    const callerCwd = join(sandboxTmp, "caller-cwd");
+    const extraOverlayParent = join(sandboxTmp, "extra-parent");
+    const extraOverlayDir = join(extraOverlayParent, "extra-overlay");
+    const extraOverlaySub = join(extraOverlayDir, "sub");
+    const pstackExtraSub = join(repoCopy, "pstack", "extra-sub");
+    const safeOut = join(sandboxTmp, "safe-out");
+
+    mkdirSync(repoCopy, { recursive: true });
+    mkdirSync(callerCwd, { recursive: true });
+    mkdirSync(extraOverlaySub, { recursive: true });
+    mkdirSync(join(repoCopy, ".git"), { recursive: true });
+    mkdirSync(join(repoCopy, ".github"), { recursive: true });
+    mkdirSync(pstackExtraSub, { recursive: true });
+
+    for (const dir of ["scripts", "overlay", "upstream"]) {
+      cpSync(join(ROOT, dir), join(repoCopy, dir), { recursive: true });
+    }
+
+    const markers = {
+      caller: join(callerCwd, "CALLER_MARKER.txt"),
+      parent: join(disposableParent, "PARENT_MARKER.txt"),
+      repo: join(repoCopy, "REPO_MARKER.txt"),
+      overlay: join(repoCopy, "overlay", "OVERLAY_MARKER.txt"),
+      overlaySub: join(repoCopy, "overlay", "hooks", "OVERLAY_SUB_MARKER.txt"),
+      upstream: join(repoCopy, "upstream", "UPSTREAM_MARKER.txt"),
+      upstreamSub: join(repoCopy, "upstream", "pstack", "skills", "UPSTREAM_SUB_MARKER.txt"),
+      scripts: join(repoCopy, "scripts", "SCRIPTS_MARKER.txt"),
+      git: join(repoCopy, ".git", "GIT_MARKER.txt"),
+      github: join(repoCopy, ".github", "GITHUB_MARKER.txt"),
+      extraParent: join(extraOverlayParent, "EXTRA_PARENT_MARKER.txt"),
+      extra: join(extraOverlayDir, "EXTRA_MARKER.txt"),
+      extraSub: join(extraOverlaySub, "EXTRA_SUB_MARKER.txt"),
+      pstackExtraSub: join(pstackExtraSub, "PSTACK_SUB_MARKER.txt"),
+    };
+    const seedMarkers = () => {
+      for (const markerPath of Object.values(markers)) {
+        mkdirSync(dirname(markerPath), { recursive: true });
+        writeFileSync(markerPath, "keep\n");
+      }
+    };
+    seedMarkers();
+
+    const copyBuilder = join(repoCopy, "scripts", "build-antigravity-pstack.mjs");
+    const overlaySubSymlink = join(sandboxTmp, "overlay-hooks-link");
+    symlinkSync(join(repoCopy, "overlay", "hooks"), overlaySubSymlink);
+    const rejectedCases = [
+      ["missing --out value", ["--out"], /Missing value for --out/, [markers.caller, markers.repo]],
+      ["flag-swallowed --out --check", ["--out", "--check"], /Missing value for --out/, [markers.caller, markers.repo]],
+      ["missing --extra-overlay value", ["--extra-overlay"], /Missing value for --extra-overlay/, [markers.caller, markers.repo]],
+      ["missing --default-code-seat value", ["--default-code-seat"], /Missing value for --default-code-seat/, [markers.caller, markers.repo]],
+      ["repo root --out", ["--out", repoCopy], /Refusing to delete unsafe --out directory/, [markers.repo, markers.parent, markers.caller]],
+      ["repo ancestor --out", ["--out", disposableParent], /Refusing to delete unsafe --out directory/, [markers.parent, markers.repo, markers.caller]],
+      ["overlay dir --out", ["--out", join(repoCopy, "overlay")], /Refusing to delete unsafe --out directory/, [markers.overlay, markers.overlaySub]],
+      ["overlay subdir --out", ["--out", join(repoCopy, "overlay", "hooks")], /Refusing to delete unsafe --out directory/, [markers.overlaySub, markers.overlay]],
+      ["symlinked overlay subdir --out", ["--out", overlaySubSymlink], /Refusing to delete unsafe --out directory/, [markers.overlaySub, markers.overlay]],
+      ["symlinked overlay subdir child --out", ["--out", join(overlaySubSymlink, "nested-new")], /Refusing to delete unsafe --out directory/, [markers.overlaySub, markers.overlay]],
+      ["overlay non-existent subdir --out", ["--out", join(repoCopy, "overlay", "hooks", "nested-new")], /Refusing to delete unsafe --out directory/, [markers.overlaySub, markers.overlay]],
+      ["overlay dotdot-prefixed subdir --out", ["--out", join(repoCopy, "overlay", "..sneaky")], /Refusing to delete unsafe --out directory/, [markers.overlay]],
+      ["upstream dir --out", ["--out", join(repoCopy, "upstream")], /Refusing to delete unsafe --out directory/, [markers.upstream, markers.upstreamSub]],
+      ["upstream subdir --out", ["--out", join(repoCopy, "upstream", "pstack", "skills")], /Refusing to delete unsafe --out directory/, [markers.upstreamSub, markers.upstream]],
+      ["scripts dir --out", ["--out", join(repoCopy, "scripts")], /Refusing to delete unsafe --out directory/, [markers.scripts]],
+      ["scripts subdir --out", ["--out", join(repoCopy, "scripts", "nested")], /Refusing to delete unsafe --out directory/, [markers.scripts]],
+      [".git subdir --out", ["--out", join(repoCopy, ".git", "hooks")], /Refusing to delete unsafe --out directory/, [markers.git]],
+      [".github subdir --out", ["--out", join(repoCopy, ".github", "workflows")], /Refusing to delete unsafe --out directory/, [markers.github]],
+      ["--extra-overlay same dir --out", ["--extra-overlay", extraOverlayDir, "--out", extraOverlayDir], /Refusing to delete unsafe --out directory/, [markers.extra, markers.extraSub]],
+      ["--extra-overlay subdir --out", ["--extra-overlay", extraOverlayDir, "--out", extraOverlaySub], /Refusing to delete unsafe --out directory/, [markers.extraSub, markers.extra]],
+      ["--extra-overlay ancestor --out", ["--extra-overlay", extraOverlayDir, "--out", extraOverlayParent], /Refusing to delete unsafe --out directory/, [markers.extraParent, markers.extra, markers.extraSub]],
+      ["default --out overlapping --extra-overlay subdir", ["--extra-overlay", pstackExtraSub], /Refusing to delete unsafe --out directory/, [markers.pstackExtraSub, markers.repo]],
+    ];
+
+    for (const [label, args, expectedErr, checkMarkers] of rejectedCases) {
       let failed = false;
+      let errOutput = "";
       try {
-        execFileSync(process.execPath, [builderScript, ...args], { cwd: cliTmp, stdio: "pipe" });
-      } catch {
+        execFileSync(process.execPath, [copyBuilder, ...args], { cwd: callerCwd, encoding: "utf8", stdio: "pipe" });
+      } catch (err) {
         failed = true;
+        errOutput = `${err.stderr ?? ""}${err.stdout ?? ""}${err.message ?? ""}`;
       }
       if (!failed) {
         fail(`build-antigravity-pstack.mjs must reject ${label}`);
+      } else if (!expectedErr.test(errOutput)) {
+        fail(`build-antigravity-pstack.mjs rejected ${label} with unexpected error: ${errOutput.trim()}`);
       }
-      if (!existsSync(marker)) {
-        fail(`build-antigravity-pstack.mjs deleted cwd marker during ${label}`);
+      for (const markerPath of [markers.caller, markers.parent, markers.repo, ...checkMarkers]) {
+        if (!existsSync(markerPath) || readFileSync(markerPath, "utf8") !== "keep\n") {
+          fail(`build-antigravity-pstack.mjs damaged marker ${relative(sandboxTmp, markerPath)} during ${label}`);
+        }
       }
     }
+
+    // Verify default output pstack/ and a non-overlapping --out + --extra-overlay still build cleanly inside the disposable copy.
+    try {
+      execFileSync(process.execPath, [copyBuilder], { cwd: callerCwd, encoding: "utf8", stdio: "pipe" });
+      if (!existsSync(join(repoCopy, "pstack", "plugin.json"))) {
+        fail("build-antigravity-pstack.mjs default build in disposable copy did not produce pstack/plugin.json");
+      }
+      execFileSync(process.execPath, [copyBuilder, "--extra-overlay", extraOverlayDir, "--out", safeOut], {
+        cwd: callerCwd,
+        encoding: "utf8",
+        stdio: "pipe",
+      });
+      if (!existsSync(join(safeOut, "plugin.json")) || !existsSync(join(safeOut, "EXTRA_MARKER.txt"))) {
+        fail("build-antigravity-pstack.mjs safe custom --out with --extra-overlay did not produce expected outputs");
+      }
+      for (const [name, markerPath] of Object.entries(markers)) {
+        if (name === "pstackExtraSub") continue;
+        if (!existsSync(markerPath) || readFileSync(markerPath, "utf8") !== "keep\n") {
+          fail(`build-antigravity-pstack.mjs damaged marker ${relative(sandboxTmp, markerPath)} during valid build`);
+        }
+      }
+    } catch (err) {
+      fail(`build-antigravity-pstack.mjs valid build in disposable copy failed: ${err.stderr?.toString() || err.message}`);
+    }
   } finally {
-    rmSync(cliTmp, { recursive: true, force: true });
+    rmSync(sandboxTmp, { recursive: true, force: true });
   }
 }
 
