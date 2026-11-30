@@ -4,7 +4,7 @@
 // visibility regressions, agent frontmatter gaps, hook contract issues, and manifest defects.
 
 import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -62,14 +62,19 @@ const LEFTOVER_CURSOR_PATTERNS = [
   { label: "unreplaced Cursor /add-plugin install step", re: /\/add-plugin pstack/ },
 ];
 
-function walk(dir) {
+function walk(dir, onSymlink = null) {
   if (!existsSync(dir)) return [];
   return readdirSync(dir)
     .sort()
     .flatMap((name) => {
       if (name === ".DS_Store" || name === ".git" || name === "node_modules") return [];
       const full = join(dir, name);
-      return statSync(full).isDirectory() ? walk(full) : [full];
+      const st = lstatSync(full);
+      if (st.isSymbolicLink()) {
+        if (onSymlink) onSymlink(full);
+        return [];
+      }
+      return st.isDirectory() ? walk(full, onSymlink) : [full];
     });
 }
 
@@ -81,10 +86,12 @@ function isBinary(path) {
 const failures = [];
 const fail = (msg) => failures.push(msg);
 
-// 1. Scan pstack/, overlay/, and root README.md for leaks or leftover strings.
+// 1. Scan pstack/, overlay/, upstream/pstack/ (for symlinks), and root README.md for leaks or leftover strings.
+const reportSymlink = (full) => fail(`unexpected symlink in tree: ${relative(ROOT, full)}`);
+walk(join(ROOT, "upstream", "pstack"), reportSymlink);
 const scanTargets = [
-  ...walk(PLUGIN),
-  ...walk(OVERLAY),
+  ...walk(PLUGIN, reportSymlink),
+  ...walk(OVERLAY, reportSymlink),
   ...(existsSync(join(ROOT, "README.md")) ? [join(ROOT, "README.md")] : []),
 ];
 
@@ -371,6 +378,9 @@ if (!existsSync(thermosPath)) {
   if (/swarm[\s\S]*workspace:\s*"inherit"/.test(thermos)) {
     fail("pstack/skills/thermos/SKILL.md must use an isolated workspace for model-pinned swarm reviewers");
   }
+  if (/\.\.\.FETCH_HEAD|FETCH_HEAD:<path>/.test(thermos)) {
+    fail("pstack/skills/thermos/SKILL.md must not diff or read files through FETCH_HEAD");
+  }
   for (const token of [
     "@coordinator",
     "@coordinator [stall]",
@@ -386,6 +396,9 @@ if (!existsSync(thermosPath)) {
     "gh pr diff",
     "baseRefOid",
     "headRefOid",
+    "git cat-file -e <baseRefOid>^{commit}",
+    "git diff <baseRefOid>...<headRefOid>",
+    "git show <headRefOid>:<path>",
     "refs/remotes/origin/",
     "git rev-parse --verify",
   ]) {
@@ -662,8 +675,191 @@ if (existsSync(builderScript)) {
     } catch (err) {
       fail(`build-antigravity-pstack.mjs valid build in disposable copy failed: ${err.stderr?.toString() || err.message}`);
     }
+
+    // Verify POSIX backslash filenames stay strictly inside --out and never traverse out of the output root.
+    if (process.platform !== "win32") {
+      const bsOverlay = join(sandboxTmp, "bs-overlay");
+      const bsOutParent = join(sandboxTmp, "bs-out-parent");
+      const bsOut = join(bsOutParent, "out");
+      mkdirSync(bsOverlay, { recursive: true });
+      mkdirSync(bsOutParent, { recursive: true });
+      writeFileSync(join(bsOverlay, "..\\escaped.txt"), "stay-inside\n");
+      writeFileSync(join(bsOverlay, "nested\\..\\..\\also-escaped.txt"), "stay-inside-2\n");
+      try {
+        execFileSync(process.execPath, [copyBuilder, "--extra-overlay", bsOverlay, "--out", bsOut], {
+          cwd: callerCwd,
+          encoding: "utf8",
+          stdio: "pipe",
+        });
+        if (existsSync(join(bsOutParent, "escaped.txt")) || existsSync(join(bsOutParent, "also-escaped.txt"))) {
+          fail("build-antigravity-pstack.mjs wrote backslash-named file outside --out directory");
+        }
+        if (
+          !existsSync(join(bsOut, "..\\escaped.txt")) ||
+          !existsSync(join(bsOut, "nested\\..\\..\\also-escaped.txt"))
+        ) {
+          fail("build-antigravity-pstack.mjs did not keep backslash-named files inside --out directory");
+        }
+        execFileSync(process.execPath, [copyBuilder, "--check", "--extra-overlay", bsOverlay, "--out", bsOut], {
+          cwd: callerCwd,
+          encoding: "utf8",
+          stdio: "pipe",
+        });
+      } catch (err) {
+        fail(`build-antigravity-pstack.mjs backslash-filename test failed: ${err.stderr?.toString() || err.message}`);
+      }
+    }
+
+    // Verify symlinks in input trees, --out under overlay, and --check outputs are rejected without touching existing output.
+    const externalSecret = join(sandboxTmp, "EXTERNAL_SECRET.txt");
+    const externalDir = join(sandboxTmp, "external-dir");
+    mkdirSync(externalDir, { recursive: true });
+    writeFileSync(externalSecret, "secret-data\n");
+    writeFileSync(join(externalDir, "nested.txt"), "secret-nested\n");
+
+    const symFileOverlay = join(sandboxTmp, "sym-file-overlay");
+    mkdirSync(symFileOverlay, { recursive: true });
+    symlinkSync(externalSecret, join(symFileOverlay, "leak.txt"));
+
+    const symDirOverlay = join(sandboxTmp, "sym-dir-overlay");
+    mkdirSync(symDirOverlay, { recursive: true });
+    symlinkSync(externalDir, join(symDirOverlay, "leak-dir"));
+
+    const symDanglingOverlay = join(sandboxTmp, "sym-dangling-overlay");
+    mkdirSync(symDanglingOverlay, { recursive: true });
+    symlinkSync(join(sandboxTmp, "does-not-exist.txt"), join(symDanglingOverlay, "dangling.txt"));
+
+    const symRootOverlay = join(sandboxTmp, "sym-root-overlay");
+    symlinkSync(extraOverlayDir, symRootOverlay);
+
+    const preservedOut = join(sandboxTmp, "preserved-out");
+    const preservedMarker = join(preservedOut, "PRESERVED_OUT.txt");
+    mkdirSync(preservedOut, { recursive: true });
+    writeFileSync(preservedMarker, "keep\n");
+
+    const overlayOutSymlink = join(repoCopy, "overlay", "out-escape-link");
+    symlinkSync(preservedOut, overlayOutSymlink);
+
+    const assertRejected = (label, args, expectedErr, extraCheckMarkers = []) => {
+      let failed = false;
+      let errOutput = "";
+      try {
+        execFileSync(process.execPath, [copyBuilder, ...args], { cwd: callerCwd, encoding: "utf8", stdio: "pipe" });
+      } catch (err) {
+        failed = true;
+        errOutput = `${err.stderr ?? ""}${err.stdout ?? ""}${err.message ?? ""}`;
+      }
+      if (!failed) {
+        fail(`build-antigravity-pstack.mjs must reject ${label}`);
+      } else if (!expectedErr.test(errOutput)) {
+        fail(`build-antigravity-pstack.mjs rejected ${label} with unexpected error: ${errOutput.trim()}`);
+      }
+      for (const m of extraCheckMarkers) {
+        if (!existsSync(m) || readFileSync(m, "utf8") !== "keep\n") {
+          fail(`build-antigravity-pstack.mjs damaged marker ${relative(sandboxTmp, m)} during ${label}`);
+        }
+      }
+    };
+
+    assertRejected("symlink inside overlay passed as --out", ["--out", overlayOutSymlink], /Refusing to delete unsafe --out directory/, [preservedMarker]);
+    unlinkSync(overlayOutSymlink);
+
+    assertRejected("file symlink in --extra-overlay", ["--extra-overlay", symFileOverlay, "--out", preservedOut], /Refusing to follow symlink/, [preservedMarker]);
+    assertRejected("directory symlink in --extra-overlay", ["--extra-overlay", symDirOverlay, "--out", preservedOut], /Refusing to follow symlink/, [preservedMarker]);
+    assertRejected("dangling symlink in --extra-overlay", ["--extra-overlay", symDanglingOverlay, "--out", preservedOut], /Refusing to follow symlink/, [preservedMarker]);
+    assertRejected("symlink root --extra-overlay", ["--extra-overlay", symRootOverlay, "--out", preservedOut], /Refusing to follow symlink/, [preservedMarker]);
+
+    const upstreamSymlink = join(repoCopy, "upstream", "pstack", "LEAK_LINK.txt");
+    symlinkSync(externalSecret, upstreamSymlink);
+    try {
+      assertRejected("file symlink in upstream/pstack", ["--out", preservedOut], /Refusing to follow symlink/, [preservedMarker]);
+    } finally {
+      unlinkSync(upstreamSymlink);
+    }
+
+    const checkSymlink = join(safeOut, "CHECK_LINK.txt");
+    symlinkSync(externalSecret, checkSymlink);
+    try {
+      assertRejected("symlink inside --out during --check", ["--check", "--extra-overlay", extraOverlayDir, "--out", safeOut], /Refusing to follow symlink/);
+    } finally {
+      unlinkSync(checkSymlink);
+    }
   } finally {
     rmSync(sandboxTmp, { recursive: true, force: true });
+  }
+}
+
+// 8c. Validate sync-upstream workflow safety (no shell injection, valid bash syntax, no force-push overwrite).
+const syncWorkflowPath = join(ROOT, ".github", "workflows", "sync-upstream.yml");
+if (!existsSync(syncWorkflowPath)) {
+  fail("missing .github/workflows/sync-upstream.yml");
+} else {
+  const wfText = readFileSync(syncWorkflowPath, "utf8");
+  if (/git\s+push\b[^\n]*(?:--force|-f\b)/.test(wfText)) {
+    fail(".github/workflows/sync-upstream.yml must not force-push over sync PR branches");
+  }
+  for (const token of [
+    "isSymbolicLink()",
+    "/^\\d+\\.\\d+\\.\\d+$/",
+    "isCrossRepository == false",
+    "git merge-base --is-ancestor",
+  ]) {
+    if (!wfText.includes(token)) {
+      fail(`.github/workflows/sync-upstream.yml missing required safety guard token: ${token}`);
+    }
+  }
+  const runBlocks = [];
+  const lines = wfText.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const m = lines[i].match(/^(\s*)run:\s*\|[-+]?\s*$/);
+    if (!m) {
+      const single = lines[i].match(/^\s*run:\s+([^|>\s].*)$/);
+      if (single) {
+        runBlocks.push({ startLine: i + 1, script: single[1] });
+      }
+      continue;
+    }
+    const baseIndent = m[1].length;
+    const rawBlock = [];
+    let j = i + 1;
+    let contentIndent = null;
+    while (j < lines.length) {
+      const line = lines[j];
+      if (line.trim() === "") {
+        rawBlock.push("");
+        j++;
+        continue;
+      }
+      const indent = line.match(/^(\s*)/)[1].length;
+      if (indent <= baseIndent) break;
+      if (contentIndent === null) contentIndent = indent;
+      rawBlock.push(line.slice(Math.min(contentIndent, indent)));
+      j++;
+    }
+    runBlocks.push({ startLine: i + 1, script: rawBlock.join("\n") });
+    i = j - 1;
+  }
+  if (runBlocks.length === 0) {
+    fail(".github/workflows/sync-upstream.yml contains no parsed run blocks");
+  }
+  for (const { startLine, script } of runBlocks) {
+    if (script.includes("${{")) {
+      fail(`.github/workflows/sync-upstream.yml run block at line ${startLine} directly interpolates GitHub Actions expression \${{ ... }}; pass values via env instead`);
+    }
+    try {
+      execFileSync("bash", ["-n"], { input: script, stdio: ["pipe", "pipe", "pipe"] });
+    } catch (err) {
+      fail(`.github/workflows/sync-upstream.yml run block at line ${startLine} failed bash -n: ${err.stderr?.toString() ?? err.message}`);
+    }
+  }
+}
+
+const syncScriptPath = join(ROOT, "scripts", "sync-upstream.sh");
+if (existsSync(syncScriptPath)) {
+  try {
+    execFileSync("bash", ["-n", syncScriptPath], { stdio: "pipe" });
+  } catch (err) {
+    fail(`scripts/sync-upstream.sh failed bash -n: ${err.stderr?.toString() ?? err.message}`);
   }
 }
 

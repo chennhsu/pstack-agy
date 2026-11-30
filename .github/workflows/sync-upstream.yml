@@ -31,53 +31,145 @@ jobs:
 
       - name: Fetch upstream cursor/plugins pstack
         id: fetch
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           TMP="$(mktemp -d)"
           trap 'rm -rf "$TMP"' EXIT
           git clone --depth 1 --filter=blob:none --sparse https://github.com/cursor/plugins.git "$TMP/repo"
           git -C "$TMP/repo" sparse-checkout set pstack
+
           UP_COMMIT="$(git -C "$TMP/repo" rev-parse --short HEAD)"
-          UP_VERSION="$(node -e "console.log(JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')).version)" "$TMP/repo/pstack/plugin.json")"
-          CUR_VERSION="$(node -e "console.log(JSON.parse(require('fs').readFileSync('upstream/UPSTREAM.json','utf8')).version)")"
+          if [[ ! "$UP_COMMIT" =~ ^[0-9a-f]{7,40}$ ]]; then
+            echo "Invalid upstream commit format: ${UP_COMMIT}" >&2
+            exit 1
+          fi
+
+          UP_VERSION="$(node -e '
+            const fs = require("fs");
+            const p = process.argv[1];
+            const st = fs.lstatSync(p);
+            if (st.isSymbolicLink() || !st.isFile()) {
+              throw new Error(`Upstream manifest must be a regular file: ${p}`);
+            }
+            const ver = JSON.parse(fs.readFileSync(p, "utf8")).version;
+            if (typeof ver !== "string" || !/^\d+\.\d+\.\d+$/.test(ver)) {
+              throw new Error(`Invalid upstream version format: ${JSON.stringify(ver)}`);
+            }
+            process.stdout.write(ver);
+          ' "$TMP/repo/pstack/plugin.json")"
+
+          CUR_VERSION="$(node -e 'process.stdout.write(String(JSON.parse(require("fs").readFileSync("upstream/UPSTREAM.json", "utf8")).version || ""))')"
+          MAIN_HEAD="$(git rev-parse HEAD)"
+          MAIN_PORT_VERSION="$(node -e 'process.stdout.write(String(JSON.parse(require("fs").readFileSync("overlay/plugin.json", "utf8")).version || ""))')"
+
+          BRANCH="chore/sync-upstream-${UP_VERSION}"
+          EXISTING_PR="$(gh pr list --head "$BRANCH" --state open --json number,isCrossRepository --jq '[.[] | select(.isCrossRepository == false)][0].number // empty')"
+          if [[ -n "$EXISTING_PR" && ! "$EXISTING_PR" =~ ^[0-9]+$ ]]; then
+            echo "Invalid PR number from gh pr list: ${EXISTING_PR}" >&2
+            exit 1
+          fi
+
+          REMOTE_EXISTS="false"
+          if git ls-remote --exit-code --heads origin "refs/heads/${BRANCH}" >/dev/null 2>&1; then
+            REMOTE_EXISTS="true"
+          fi
+
+          if [ -n "$EXISTING_PR" ]; then
+            git fetch origin "refs/heads/${BRANCH}:refs/remotes/origin/${BRANCH}"
+            git checkout -B "$BRANCH" "refs/remotes/origin/${BRANCH}"
+          fi
 
           rm -rf upstream/pstack
-          cp -R "$TMP/repo/pstack" upstream/pstack
+          cp -RP "$TMP/repo/pstack" upstream/pstack
           find upstream/pstack -name '.DS_Store' -delete
 
           if git diff --quiet -- upstream/pstack && [ -z "$(git ls-files --others --exclude-standard upstream/pstack)" ]; then
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-            echo "Upstream pstack is already up to date (${CUR_VERSION})."
+            {
+              echo "changed=false"
+              echo "conflict=false"
+            } >> "$GITHUB_OUTPUT"
+            if [ -n "$EXISTING_PR" ]; then
+              echo "Open PR #${EXISTING_PR} (${BRANCH}) already contains this upstream snapshot (${UP_VERSION}); skipping."
+            else
+              echo "Upstream pstack is already up to date (${CUR_VERSION})."
+            fi
             exit 0
           fi
 
-          cat > upstream/UPSTREAM.json <<EOF
-          {
-            "repository": "https://github.com/cursor/plugins",
-            "subpath": "pstack",
-            "version": "${UP_VERSION}",
-            "commit": "${UP_COMMIT}",
-            "license": "MIT",
-            "author": "Lauren Tan"
-          }
-          EOF
+          if [ -z "$EXISTING_PR" ]; then
+            if [ "$REMOTE_EXISTS" = "true" ]; then
+              git fetch origin "refs/heads/${BRANCH}:refs/remotes/origin/${BRANCH}"
+              if ! git merge-base --is-ancestor "refs/remotes/origin/${BRANCH}" "$MAIN_HEAD"; then
+                {
+                  echo "changed=false"
+                  echo "conflict=true"
+                  echo "branch=${BRANCH}"
+                  echo "up_version=${UP_VERSION}"
+                  echo "up_commit=${UP_COMMIT}"
+                  echo "existing_pr="
+                } >> "$GITHUB_OUTPUT"
+                echo "Remote branch ${BRANCH} exists with unmerged commits and no open PR; preserving branch." >&2
+                exit 0
+              fi
+            fi
+            git checkout -B "$BRANCH"
+          fi
 
-          # Update overlay/plugin.json version: <upstream>+agy.hybrid.1 (or increment rev if upstream version unchanged).
+          node -e '
+            const fs = require("fs");
+            const [upVer, upCommit] = process.argv.slice(1);
+            const meta = {
+              repository: "https://github.com/cursor/plugins",
+              subpath: "pstack",
+              version: upVer,
+              commit: upCommit,
+              license: "MIT",
+              author: "Lauren Tan",
+            };
+            fs.writeFileSync("upstream/UPSTREAM.json", JSON.stringify(meta, null, 2) + "\n");
+          ' "$UP_VERSION" "$UP_COMMIT"
+
+          # Update overlay/plugin.json version: preserve a bumped version on an open PR,
+          # otherwise <upstream>+agy.hybrid.1 (or increment rev if main already tracks this upstream version).
           NEXT_PORT_VERSION="$(node -e '
             const fs = require("fs");
-            const upVer = process.argv[1];
+            const [upVer, mainPortVer] = process.argv.slice(1);
             const pkg = JSON.parse(fs.readFileSync("overlay/plugin.json", "utf8"));
-            const m = String(pkg.version || "").match(/^(\d+\.\d+\.\d+)\+agy\.hybrid\.(\d+)$/);
-            const next = (m && m[1] === upVer) ? `${upVer}+agy.hybrid.${Number(m[2]) + 1}` : `${upVer}+agy.hybrid.1`;
+            const curVer = String(pkg.version || "");
+            const curMatch = curVer.match(/^(\d+\.\d+\.\d+)\+agy\.hybrid\.(\d+)$/);
+            const mainMatch = String(mainPortVer || "").match(/^(\d+\.\d+\.\d+)\+agy\.hybrid\.(\d+)$/);
+            let next;
+            if (curMatch && curMatch[1] === upVer && curVer !== mainPortVer) {
+              next = curVer;
+            } else if (mainMatch && mainMatch[1] === upVer) {
+              next = `${upVer}+agy.hybrid.${Number(mainMatch[2]) + 1}`;
+            } else {
+              next = `${upVer}+agy.hybrid.1`;
+            }
+            if (!/^\d+\.\d+\.\d+\+agy\.hybrid\.\d+$/.test(next)) {
+              throw new Error(`Invalid port version format: ${JSON.stringify(next)}`);
+            }
             pkg.version = next;
             fs.writeFileSync("overlay/plugin.json", JSON.stringify(pkg, null, 2) + "\n");
-            console.log(next);
-          ' "$UP_VERSION")"
+            process.stdout.write(next);
+          ' "$UP_VERSION" "$MAIN_PORT_VERSION")"
 
-          echo "changed=true" >> "$GITHUB_OUTPUT"
-          echo "up_version=${UP_VERSION}" >> "$GITHUB_OUTPUT"
-          echo "up_commit=${UP_COMMIT}" >> "$GITHUB_OUTPUT"
-          echo "port_version=${NEXT_PORT_VERSION}" >> "$GITHUB_OUTPUT"
+          if [[ ! "$NEXT_PORT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+\+agy\.hybrid\.[0-9]+$ ]]; then
+            echo "Invalid port version format: ${NEXT_PORT_VERSION}" >&2
+            exit 1
+          fi
+
+          {
+            echo "changed=true"
+            echo "conflict=false"
+            echo "branch=${BRANCH}"
+            echo "up_version=${UP_VERSION}"
+            echo "up_commit=${UP_COMMIT}"
+            echo "port_version=${NEXT_PORT_VERSION}"
+            echo "existing_pr=${EXISTING_PR}"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Rebuild and lint Antigravity plugin
         if: steps.fetch.outputs.changed == 'true'
@@ -93,16 +185,53 @@ jobs:
             bash -n pstack/skills/poteto-mode/scripts/worktree-audit.sh
           } 2>&1 | tee /tmp/sync-build.log
 
+      - name: Report sync branch conflict without overwriting remote branch
+        if: steps.fetch.outputs.conflict == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ steps.fetch.outputs.branch }}
+          UP_VERSION: ${{ steps.fetch.outputs.up_version }}
+          UP_COMMIT: ${{ steps.fetch.outputs.up_commit }}
+        run: |
+          set -euo pipefail
+          TITLE="Upstream pstack ${UP_VERSION} (${UP_COMMIT}) sync conflict on ${BRANCH}"
+          BODY="$(printf 'Automated sync detected upstream pstack `%s` (`%s`), but remote branch `%s` already exists with unmerged commits and no open PR.\n\nThe existing remote branch was preserved untouched. Inspect `%s`, merge or delete it, and re-run the workflow.\n' \
+            "$UP_VERSION" "$UP_COMMIT" "$BRANCH" "$BRANCH")"
+          EXISTING="$(gh issue list --state open --limit 100 --json number,title | ISSUE_TITLE="$TITLE" node -e '
+            const items = JSON.parse(require("fs").readFileSync(0, "utf8"));
+            const hit = items.find((i) => i.title === process.env.ISSUE_TITLE);
+            if (hit) process.stdout.write(String(hit.number));
+          ')"
+          if [ -n "$EXISTING" ]; then
+            gh issue comment "$EXISTING" --body "$BODY"
+          else
+            gh issue create --title "$TITLE" --body "$BODY"
+          fi
+          exit 1
+
       - name: Open issue when automated rebuild fails
         if: steps.fetch.outputs.changed == 'true' && steps.build.outcome == 'failure'
         env:
           GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ steps.fetch.outputs.branch }}
+          UP_VERSION: ${{ steps.fetch.outputs.up_version }}
+          UP_COMMIT: ${{ steps.fetch.outputs.up_commit }}
+          EXISTING_PR: ${{ steps.fetch.outputs.existing_pr }}
         run: |
           set -euo pipefail
-          TITLE="Upstream pstack ${{ steps.fetch.outputs.up_version }} (${{ steps.fetch.outputs.up_commit }}) needs adapter update"
-          EXISTING="$(gh issue list --state open --search "$TITLE in:title" --json number --jq '.[0].number // empty')"
+          TITLE="Upstream pstack ${UP_VERSION} (${UP_COMMIT}) needs adapter update"
+          EXISTING="$(gh issue list --state open --limit 100 --json number,title | ISSUE_TITLE="$TITLE" node -e '
+            const items = JSON.parse(require("fs").readFileSync(0, "utf8"));
+            const hit = items.find((i) => i.title === process.env.ISSUE_TITLE);
+            if (hit) process.stdout.write(String(hit.number));
+          ')"
           BODY="$(printf 'Automated sync detected upstream pstack `%s` (`%s`), but rebuild/lint failed.\n\nUpdate `overlay/docs/harness/antigravity.md` or `scripts/build-antigravity-pstack.mjs` and rebuild locally.\n\n```text\n%s\n```\n' \
-            "${{ steps.fetch.outputs.up_version }}" "${{ steps.fetch.outputs.up_commit }}" "$(tail -n 80 /tmp/sync-build.log)")"
+            "$UP_VERSION" "$UP_COMMIT" "$(tail -n 80 /tmp/sync-build.log)")"
+          if [ -n "$EXISTING_PR" ]; then
+            PR_BODY="$(printf 'Automated sync attempted to append upstream pstack `%s` (`%s`) onto `%s`, but rebuild/lint failed. The existing PR branch was preserved untouched.\n\n```text\n%s\n```\n' \
+              "$UP_VERSION" "$UP_COMMIT" "$BRANCH" "$(tail -n 80 /tmp/sync-build.log)")"
+            gh pr comment "$EXISTING_PR" --body "$PR_BODY"
+          fi
           if [ -n "$EXISTING" ]; then
             gh issue comment "$EXISTING" --body "$BODY"
           else
@@ -114,24 +243,55 @@ jobs:
         if: steps.fetch.outputs.changed == 'true' && steps.build.outcome == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ steps.fetch.outputs.branch }}
+          UP_VERSION: ${{ steps.fetch.outputs.up_version }}
+          UP_COMMIT: ${{ steps.fetch.outputs.up_commit }}
+          PORT_VERSION: ${{ steps.fetch.outputs.port_version }}
+          EXISTING_PR: ${{ steps.fetch.outputs.existing_pr }}
         run: |
           set -euo pipefail
-          BRANCH="chore/sync-upstream-${{ steps.fetch.outputs.up_version }}"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          git checkout -B "$BRANCH"
-          git add upstream overlay/plugin.json pstack
-          git commit -m "chore(upstream): sync pstack ${{ steps.fetch.outputs.up_version }} (${{ steps.fetch.outputs.up_commit }})"
-          git push --force origin "$BRANCH"
+          git add -A -- upstream overlay/plugin.json pstack
+          if git diff --cached --quiet; then
+            echo "No staged changes to commit on ${BRANCH}; skipping push."
+            exit 0
+          fi
 
-          TITLE="chore(upstream): sync pstack ${{ steps.fetch.outputs.up_version }} (${{ steps.fetch.outputs.port_version }})"
-          BODY="$(printf 'Automated upstream sync from `cursor/plugins/pstack`.\n\n- Upstream version: `%s` (`%s`)\n- Antigravity port version: `%s`\n- Verified: `build-antigravity-pstack.mjs --check`, `lint-port.mjs`, `bash -n`\n\nReview the diff and merge to publish the updated `pstack/` tree.' \
-            "${{ steps.fetch.outputs.up_version }}" "${{ steps.fetch.outputs.up_commit }}" "${{ steps.fetch.outputs.port_version }}")"
+          git commit -m "chore(upstream): sync pstack ${UP_VERSION} (${UP_COMMIT})"
 
-          EXISTING_PR="$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')"
+          if ! git push origin "HEAD:refs/heads/${BRANCH}" >/tmp/sync-push.log 2>&1; then
+            cat /tmp/sync-push.log >&2
+            PUSH_ERR="$(tail -n 40 /tmp/sync-push.log)"
+            CONFLICT_BODY="$(printf 'Automated sync prepared upstream pstack `%s` (`%s`), but fast-forward push to `%s` failed. The existing remote branch was preserved untouched.\n\n```text\n%s\n```\n' \
+              "$UP_VERSION" "$UP_COMMIT" "$BRANCH" "$PUSH_ERR")"
+            if [ -n "$EXISTING_PR" ]; then
+              gh pr comment "$EXISTING_PR" --body "$CONFLICT_BODY"
+            else
+              CONFLICT_TITLE="Upstream pstack ${UP_VERSION} (${UP_COMMIT}) sync conflict on ${BRANCH}"
+              EXISTING_ISSUE="$(gh issue list --state open --limit 100 --json number,title | ISSUE_TITLE="$CONFLICT_TITLE" node -e '
+                const items = JSON.parse(require("fs").readFileSync(0, "utf8"));
+                const hit = items.find((i) => i.title === process.env.ISSUE_TITLE);
+                if (hit) process.stdout.write(String(hit.number));
+              ')"
+              if [ -n "$EXISTING_ISSUE" ]; then
+                gh issue comment "$EXISTING_ISSUE" --body "$CONFLICT_BODY"
+              else
+                gh issue create --title "$CONFLICT_TITLE" --body "$CONFLICT_BODY"
+              fi
+            fi
+            exit 1
+          fi
+          cat /tmp/sync-push.log
+
           if [ -n "$EXISTING_PR" ]; then
-            gh pr edit "$EXISTING_PR" --title "$TITLE" --body "$BODY"
+            UPDATE_BODY="$(printf 'Appended newer upstream snapshot from `cursor/plugins/pstack` on top of `%s`.\n\n- Upstream version: `%s` (`%s`)\n- Antigravity port version: `%s`\n- Verified: `build-antigravity-pstack.mjs --check`, `lint-port.mjs`, `sh -n`, `bash -n`\n' \
+              "$BRANCH" "$UP_VERSION" "$UP_COMMIT" "$PORT_VERSION")"
+            gh pr comment "$EXISTING_PR" --body "$UPDATE_BODY"
           else
+            TITLE="chore(upstream): sync pstack ${UP_VERSION} (${PORT_VERSION})"
+            BODY="$(printf 'Automated upstream sync from `cursor/plugins/pstack`.\n\n- Upstream version: `%s` (`%s`)\n- Antigravity port version: `%s`\n- Verified: `build-antigravity-pstack.mjs --check`, `lint-port.mjs`, `sh -n`, `bash -n`\n\nReview the diff and merge to publish the updated `pstack/` tree.' \
+              "$UP_VERSION" "$UP_COMMIT" "$PORT_VERSION")"
             gh pr create --base main --head "$BRANCH" --title "$TITLE" --body "$BODY"
           fi

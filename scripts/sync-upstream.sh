@@ -28,22 +28,42 @@ else
   UP_COMMIT="$(git -C "$TMP/repo" rev-parse --short HEAD)"
 fi
 
-UP_VERSION="$(node -e "console.log(JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')).version)" "$UP_PSTACK/plugin.json")"
+UP_VERSION="$(node -e '
+  const fs = require("fs");
+  const p = process.argv[1];
+  const st = fs.lstatSync(p);
+  if (st.isSymbolicLink() || !st.isFile()) {
+    throw new Error(`Upstream manifest must be a regular file: ${p}`);
+  }
+  const ver = JSON.parse(fs.readFileSync(p, "utf8")).version;
+  if (typeof ver !== "string" || !/^\d+\.\d+\.\d+$/.test(ver)) {
+    throw new Error(`Invalid upstream version format: ${JSON.stringify(ver)}`);
+  }
+  process.stdout.write(ver);
+' "$UP_PSTACK/plugin.json")"
+
+if [[ ! "$UP_COMMIT" =~ ^([0-9a-f]{7,40}|unknown)$ ]]; then
+  echo "error: invalid upstream commit format: ${UP_COMMIT}" >&2
+  exit 1
+fi
 
 rm -rf "$ROOT/upstream/pstack"
-cp -R "$UP_PSTACK" "$ROOT/upstream/pstack"
+cp -RP "$UP_PSTACK" "$ROOT/upstream/pstack"
 find "$ROOT/upstream/pstack" -name '.DS_Store' -delete
 
-cat > "$ROOT/upstream/UPSTREAM.json" <<EOF
-{
-  "repository": "https://github.com/cursor/plugins",
-  "subpath": "pstack",
-  "version": "${UP_VERSION}",
-  "commit": "${UP_COMMIT}",
-  "license": "MIT",
-  "author": "Lauren Tan"
-}
-EOF
+node -e '
+  const fs = require("fs");
+  const [outPath, upVer, upCommit] = process.argv.slice(1);
+  const meta = {
+    repository: "https://github.com/cursor/plugins",
+    subpath: "pstack",
+    version: upVer,
+    commit: upCommit,
+    license: "MIT",
+    author: "Lauren Tan",
+  };
+  fs.writeFileSync(outPath, JSON.stringify(meta, null, 2) + "\n");
+' "$ROOT/upstream/UPSTREAM.json" "$UP_VERSION" "$UP_COMMIT"
 
 echo "Synced upstream/pstack to ${UP_VERSION} (${UP_COMMIT}) on branch '${CURRENT_BRANCH}'."
 echo "Next steps:"

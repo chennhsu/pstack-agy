@@ -8,12 +8,12 @@
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
@@ -42,9 +42,20 @@ function canonicalPath(p) {
   return parent === abs ? abs : join(canonicalPath(parent), basename(abs));
 }
 
+function canonicalTargetLocation(p) {
+  const abs = resolve(p);
+  const parent = dirname(abs);
+  return parent === abs ? abs : join(canonicalPath(parent), basename(abs));
+}
+
 function isSameOrAncestor(candidate, target) {
   const rel = relative(candidate, target);
   return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+}
+
+function isStrictlyInside(parentDir, targetPath) {
+  const rel = relative(parentDir, targetPath);
+  return rel !== "" && rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
 }
 
 function pathsOverlap(a, b) {
@@ -52,10 +63,12 @@ function pathsOverlap(a, b) {
 }
 
 function assertSafeOutDir(outDir, extraOverlay = null) {
-  const target = canonicalPath(outDir);
+  const candidates = [canonicalPath(outDir), canonicalTargetLocation(outDir)];
   const repoRoot = canonicalPath(ROOT);
-  if (isSameOrAncestor(target, repoRoot)) {
-    throw new Error(`Refusing to delete unsafe --out directory: ${outDir}`);
+  for (const target of candidates) {
+    if (isSameOrAncestor(target, repoRoot)) {
+      throw new Error(`Refusing to delete unsafe --out directory: ${outDir}`);
+    }
   }
 
   const protectedSourceDirs = [
@@ -69,11 +82,37 @@ function assertSafeOutDir(outDir, extraOverlay = null) {
   if (extraOverlay) {
     protectedSourceDirs.push(extraOverlay);
   }
-  for (const protectedPath of protectedSourceDirs.map((p) => canonicalPath(p))) {
-    if (pathsOverlap(target, protectedPath)) {
-      throw new Error(`Refusing to delete unsafe --out directory: ${outDir}`);
+  const protectedPaths = protectedSourceDirs.flatMap((p) => [canonicalPath(p), canonicalTargetLocation(p)]);
+  for (const target of candidates) {
+    for (const protectedPath of protectedPaths) {
+      if (pathsOverlap(target, protectedPath)) {
+        throw new Error(`Refusing to delete unsafe --out directory: ${outDir}`);
+      }
     }
   }
+}
+
+function resolveOutputTargets(outDir, files) {
+  const outRoot = canonicalTargetLocation(outDir);
+  const targets = [];
+  for (const [rel, entry] of files) {
+    if (!rel || typeof rel !== "string" || rel.includes("\0") || isAbsolute(rel) || posix.isAbsolute(rel)) {
+      throw new Error(`Refusing to write unsafe output path outside ${outDir}: ${rel}`);
+    }
+    const segments = rel.split("/");
+    if (segments.some((seg) => seg === "" || seg === "." || seg === "..")) {
+      throw new Error(`Refusing to write unsafe output path outside ${outDir}: ${rel}`);
+    }
+    if (sep !== "/" && segments.some((seg) => seg.includes(sep))) {
+      throw new Error(`Refusing to write unsafe output path outside ${outDir}: ${rel}`);
+    }
+    const dest = resolve(outRoot, ...segments);
+    if (!isStrictlyInside(outRoot, dest)) {
+      throw new Error(`Refusing to write unsafe output path outside ${outDir}: ${rel}`);
+    }
+    targets.push({ rel, dest, entry });
+  }
+  return { outRoot, targets };
 }
 
 function parseArgs(argv) {
@@ -172,18 +211,46 @@ const TERMS = [
 const ROUTE_KEY = "Run another pstack skill";
 
 function walk(dir) {
-  if (!existsSync(dir)) return [];
-  return readdirSync(dir)
-    .sort()
-    .flatMap((name) => {
-      if (name === ".DS_Store" || name === ".git" || name === "node_modules") return [];
-      const full = join(dir, name);
-      return statSync(full).isDirectory() ? walk(full) : [full];
-    });
+  let rootStat;
+  try {
+    rootStat = lstatSync(dir);
+  } catch (err) {
+    if (err?.code === "ENOENT") return [];
+    throw err;
+  }
+  if (rootStat.isSymbolicLink()) {
+    throw new Error(`Refusing to follow symlink directory: ${dir}`);
+  }
+  if (!rootStat.isDirectory()) {
+    throw new Error(`Expected directory: ${dir}`);
+  }
+  const visit = (currentDir) =>
+    readdirSync(currentDir)
+      .sort()
+      .flatMap((name) => {
+        if (name === ".DS_Store" || name === ".git" || name === "node_modules") return [];
+        const full = join(currentDir, name);
+        const st = lstatSync(full);
+        if (st.isSymbolicLink()) {
+          throw new Error(`Refusing to follow symlink: ${full}`);
+        }
+        if (st.isDirectory()) return visit(full);
+        if (!st.isFile()) {
+          throw new Error(`Refusing to read non-regular file: ${full}`);
+        }
+        return [full];
+      });
+  return visit(dir);
 }
 
 function readEntry(fullPath) {
-  const st = statSync(fullPath);
+  const st = lstatSync(fullPath);
+  if (st.isSymbolicLink()) {
+    throw new Error(`Refusing to follow symlink: ${fullPath}`);
+  }
+  if (!st.isFile()) {
+    throw new Error(`Refusing to read non-regular file: ${fullPath}`);
+  }
   return {
     bytes: readFileSync(fullPath),
     executable: (st.mode & 0o111) !== 0,
@@ -191,7 +258,7 @@ function readEntry(fullPath) {
 }
 
 function toPosix(p) {
-  return p.split("\\").join("/");
+  return sep === "/" ? p : p.split(sep).join("/");
 }
 
 function stripFencedCode(md) {
@@ -391,7 +458,15 @@ function resolveUpstreamRel(fromRel, href) {
   const normalizedFrom = fromRel.replace(/^skills\/pstack-swarm\//, "skills/swarm/");
   const resolved = posix.join(posix.dirname(normalizedFrom), target).replace(/\/$/, "");
   if (!resolved || resolved.startsWith("..")) return undefined;
-  return existsSync(join(UPSTREAM, resolved)) ? resolved : undefined;
+  const candidate = resolve(UPSTREAM, ...resolved.split("/"));
+  if (!isStrictlyInside(UPSTREAM, candidate)) return undefined;
+  try {
+    const st = lstatSync(candidate);
+    if (st.isSymbolicLink()) return undefined;
+    return { rel: resolved, isDir: st.isDirectory() };
+  } catch {
+    return undefined;
+  }
 }
 
 function hasPath(files, rel) {
@@ -399,8 +474,20 @@ function hasPath(files, rel) {
 }
 
 function buildTree() {
-  if (!existsSync(UPSTREAM)) {
-    throw new Error(`Missing upstream directory: ${UPSTREAM}`);
+  let upstreamStat;
+  try {
+    upstreamStat = lstatSync(UPSTREAM);
+  } catch (err) {
+    if (err?.code === "ENOENT") {
+      throw new Error(`Missing upstream directory: ${UPSTREAM}`);
+    }
+    throw err;
+  }
+  if (upstreamStat.isSymbolicLink()) {
+    throw new Error(`Refusing to follow symlink directory: ${UPSTREAM}`);
+  }
+  if (!upstreamStat.isDirectory()) {
+    throw new Error(`Upstream path is not a directory: ${UPSTREAM}`);
   }
 
   const files = new Map();
@@ -436,8 +523,20 @@ function buildTree() {
 
   // 3. Apply optional user/local --extra-overlay files on top.
   if (OPTS.extraOverlay) {
-    if (!existsSync(OPTS.extraOverlay)) {
-      throw new Error(`Extra overlay directory does not exist: ${OPTS.extraOverlay}`);
+    let extraStat;
+    try {
+      extraStat = lstatSync(OPTS.extraOverlay);
+    } catch (err) {
+      if (err?.code === "ENOENT") {
+        throw new Error(`Extra overlay directory does not exist: ${OPTS.extraOverlay}`);
+      }
+      throw err;
+    }
+    if (extraStat.isSymbolicLink()) {
+      throw new Error(`Refusing to follow symlink directory: ${OPTS.extraOverlay}`);
+    }
+    if (!extraStat.isDirectory()) {
+      throw new Error(`Extra overlay path is not a directory: ${OPTS.extraOverlay}`);
     }
     for (const full of walk(OPTS.extraOverlay)) {
       const rel = toPosix(relative(OPTS.extraOverlay, full));
@@ -588,9 +687,9 @@ function buildTree() {
       if (inTree && !inTree.startsWith("..") && hasPath(files, inTree)) return fullMatch;
       const upstreamTarget = resolveUpstreamRel(path, href);
       if (!upstreamTarget) return fullMatch;
-      const kind = statSync(join(UPSTREAM, upstreamTarget)).isDirectory() ? "tree" : "blob";
+      const kind = upstreamTarget.isDir ? "tree" : "blob";
       const suffix = href.search(/[#?]/) >= 0 ? href.slice(href.search(/[#?]/)) : "";
-      return `](${UPSTREAM_GITHUB}/${kind}/main/pstack/${upstreamTarget}${suffix})`;
+      return `](${UPSTREAM_GITHUB}/${kind}/main/pstack/${upstreamTarget.rel}${suffix})`;
     });
     entry.bytes = Buffer.from(text, "utf8");
   }
@@ -622,9 +721,7 @@ const { files, skillCount, wrappedCount } = buildTree();
 
 if (OPTS.check) {
   const onDisk = new Map(
-    existsSync(OPTS.outDir)
-      ? walk(OPTS.outDir).map((full) => [toPosix(relative(OPTS.outDir, full)), readEntry(full)])
-      : [],
+    walk(OPTS.outDir).map((full) => [toPosix(relative(OPTS.outDir, full)), readEntry(full)]),
   );
   const allKeys = [...new Set([...files.keys(), ...onDisk.keys()])].sort();
   const drifted = allKeys.filter((k) => {
@@ -639,9 +736,9 @@ if (OPTS.check) {
   }
   console.log(`OK ${OPTS.outDir} is up to date (${files.size} files, ${skillCount} skills, ${wrappedCount} with adapter pointer).`);
 } else {
-  rmSync(OPTS.outDir, { recursive: true, force: true });
-  for (const [rel, { bytes, executable }] of files) {
-    const dest = join(OPTS.outDir, rel);
+  const { outRoot, targets } = resolveOutputTargets(OPTS.outDir, files);
+  rmSync(outRoot, { recursive: true, force: true });
+  for (const { dest, entry: { bytes, executable } } of targets) {
     mkdirSync(dirname(dest), { recursive: true });
     writeFileSync(dest, bytes);
     chmodSync(dest, executable ? 0o755 : 0o644);
