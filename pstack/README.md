@@ -1,6 +1,6 @@
 # pstack (Antigravity Hybrid)
 
-> **Unofficial community hybrid build.** Built on upstream [pstack](https://github.com/cursor/plugins/tree/main/pstack) (MIT, [Lauren Tan / poteto](https://x.com/poteto); synced upstream version in [`plugin.json`](./plugin.json)), combining `paul-0320/pstack-antigravity`'s native Antigravity integration with `michael-denyer/pstack-claude`'s `SessionStart` routing hook and bundled PR / thermo-nuclear review workflows.
+> **Unofficial community hybrid build.** Built on upstream [pstack](https://github.com/cursor/plugins/tree/main/pstack) (MIT, [Lauren Tan / poteto](https://x.com/poteto); synced upstream version in [`plugin.json`](./plugin.json)) and maintained at [chennhsu/pstack-agy](https://github.com/chennhsu/pstack-agy), combining `paul-0320/pstack-antigravity`'s native Antigravity integration with `michael-denyer/pstack-claude`'s `SessionStart` routing hook and bundled PR / thermo-nuclear review workflows.
 
 ## What this plugin ships
 
@@ -15,9 +15,10 @@
 
 ## Quick start
 
-1. Run [`/setup-pstack`](./skills/setup-pstack/SKILL.md) to detect entitled models (`swarm{action:"models", all:true}` / `agy models`), pick a reasoning budget (`large`, `medium`, `small`), and set `session hook: on|off` in `~/.gemini/config/pstack-models.md`.
-2. Start any multi-file, design, or debugging task — the `SessionStart` hook routes automatically into `/poteto-mode`, or invoke any workflow skill directly (`/thermos`, `/babysit`, `/arena`, `/interrogate`, `/pstack-swarm`).
+1. Install from [chennhsu/pstack-agy](https://github.com/chennhsu/pstack-agy) by running `./scripts/install-local.sh` (or `agy plugin install ./pstack`).
+2. Run [`/setup-pstack`](./skills/setup-pstack/SKILL.md) to detect entitled models (`swarm{action:"models", all:true}` / `agy models`), pick a reasoning budget (`large`, `medium`, `small`), and set `session hook: on|off` in `~/.gemini/config/pstack-models.md`.
+3. Start any multi-file, design, or debugging task — the `SessionStart` hook routes automatically into `/poteto-mode`, or invoke any workflow skill directly (`/thermos`, `/babysit`, `/arena`, `/interrogate`, `/pstack-swarm`).
 
 ## License
 
-MIT — Upstream `pstack` © 2026 Lauren Tan; `cursor-team-kit` skills © 2026 Cursor; Antigravity port automation and hybrid overlay © 2026 community contributors. See [`LICENSE`](./LICENSE).
+MIT — Upstream `pstack` © 2026 Lauren Tan; `cursor-team-kit` skills © 2026 Cursor; Antigravity port automation, hybrid overlay, and maintenance © 2026 paul-0320, michael-denyer, and Allen (chennhsu). See [`LICENSE`](./LICENSE).

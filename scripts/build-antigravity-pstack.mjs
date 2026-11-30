@@ -409,6 +409,18 @@ function applyMechanicalRewrites(relPath, text) {
         "Antigravity does not prefix plugin commands, so each command in this guide keeps its plain name (such as `/setup-pstack`, `/poteto-mode`, and `/thermos`, with `/swarm` renamed to `/pstack-swarm`). `/setup-pstack` writes your model choices and `session hook` preference to `~/.gemini/config/pstack-models.md` outside the plugin folder so updates preserve your settings. The [Antigravity adapter](../harness/antigravity.md) covers every Cursor-to-Antigravity mapping.",
       ].join("\n"),
     );
+    out = out.replace(
+      /The defaults are the same as the `large` budget\. Code, prose, and judgment run on Opus 5\.5 at `xhigh` reasoning, and the review panels and swarm workers run at `high`\. No role runs above `xhigh`\. Outside a review panel, Fable 5\.2 runs only when you name it for a task or after two Opus 5\.5 runs of the same brief fail their check\. `medium` lowers each role one level and `small` lowers it two, and both spend fewer tokens\./,
+      "Out of the box, single-seat and panel roles default to `inherit-parent` and `arena cross-judge pool` defaults to `auto-other-vendor`, so the plugin works on any Antigravity account before you run `/setup-pstack`. When you pick models in `/setup-pstack`, the `large` budget keeps single-seat roles and Gemini panel seats at `xhigh` and `pstack-swarm workers` / non-Gemini panel seats at `high` (no role runs above `xhigh`). `medium` lowers each role one level and `small` lowers it two, and both spend fewer tokens.",
+    );
+    out = out.replace(
+      /Setup also configures `swarm workers`, the default model for every `\/pstack-swarm` worker/,
+      "Setup also configures `pstack-swarm workers`, the default model for every `/pstack-swarm` worker",
+    );
+    out = out.replace(
+      /From here you can type normal follow-ups\. To keep `\/poteto-mode` on for the whole chat, pick it from the `\/` menu with Option\+Enter \(Mac\) or Alt\+Enter \(Windows\) instead of Enter\. That makes it a \[Custom Mode\]\(https:\/\/cursor\.com\/docs\/skills#using-a-skill-as-a-custom-mode\), which stays in context on every turn until you exit it\. Custom Modes are available in the Agents Window and the CLI\. Plain Enter attaches the skill to one message, and it fades as the chat moves on\./,
+      "From here you can type normal follow-ups. In this Antigravity hybrid build, the `SessionStart` hook injects `/poteto-mode` routing automatically at the start of every new session for multi-file, design, and debugging tasks (disable anytime with `session hook: off` in `~/.gemini/config/pstack-models.md` or `PSTACK_SESSION_HOOK=off`). If the hook is off, start each new task with `/poteto-mode`.",
+    );
   }
   if (relPath === "docs/guide/05-build-and-clean.md") {
     out = out.replace(
@@ -417,6 +429,14 @@ function applyMechanicalRewrites(relPath, text) {
     );
   }
   if (relPath === "skills/poteto-help/SKILL.md") {
+    out = out.replace(
+      /Read \[`poteto-mode`\]\(\.\.\/poteto-mode\/SKILL\.md\), do the work under it, and mention once that a Custom Mode keeps it on\./,
+      "Read [`poteto-mode`](../poteto-mode/SKILL.md) and do the work under it (noting once that the `SessionStart` hook auto-routes non-trivial tasks unless disabled via `session hook: off`).",
+    );
+    out = out.replace(
+      /so give the user the file's public copy: `https:\/\/github\.com\/cursor\/plugins\/blob\/main\/pstack\/` followed by its path\./,
+      "so give the user the file's public copy: `https://github.com/chennhsu/pstack-agy/blob/main/pstack/` followed by its path (or `https://github.com/cursor/plugins/blob/main/pstack/` when they specifically ask for the upstream reference).",
+    );
     out = out.replace(
       /1\. Install with `\/add-plugin pstack` in chat, or from Customize in the sidebar\./,
       "1. Clone `pstack-agy` and run `./scripts/install-local.sh` (or run `agy plugin install ./pstack`).",
@@ -432,6 +452,21 @@ function applyMechanicalRewrites(relPath, text) {
     out = out.replace(
       /Other tools can read the skills, because they use the Agent Skills format\.[^\n]*/,
       "Other tools can read the skills, because they use the Agent Skills format. Workflow skills rely on Antigravity's built-in `swarm`, `invoke_subagent`, and `schedule` tools (or Cursor's equivalents upstream), so those parts may not work outside Antigravity or Cursor.",
+    );
+    out = out.replace(
+      /Whether `\/poteto-mode` stays on depends on how the user starts it:[\s\S]*?spawn it with `subagent_type: "poteto-agent"`\./,
+      [
+        "In this Antigravity hybrid build, how `/poteto-mode` activates depends on the `SessionStart` hook:",
+        "",
+        "- With `session hook: on` (default), every new session automatically routes multi-file, design, and debugging tasks through `/poteto-mode`, while trivial single-file edits stay lightweight.",
+        "- With `session hook: off` (or `PSTACK_SESSION_HOOK=off`), start each task explicitly with `/poteto-mode`.",
+        "",
+        "Mid-chat, \"new task\" makes the mode match a fresh playbook. `/poteto-mode` already uses `poteto-agent` for the subagents its playbook steps spawn. To get the same style from a subagent of your own, spawn it with `invoke_subagent(TypeName: \"poteto-agent\", ...)`.",
+      ].join("\n"),
+    );
+    out = out.replace(
+      /\| Run parallel checks over slices, or race workers, as cloud agents \| \[`\/pstack-swarm`\]\(\.\.\/pstack-swarm\/SKILL\.md\) \|/,
+      "| Run parallel checks over slices, or race workers, using built-in `swarm` workers | [`/pstack-swarm`](../pstack-swarm/SKILL.md) |",
     );
     out = out.replace(
       /\| Find their way around pstack \| `\/poteto-help` \|/,
@@ -460,8 +495,24 @@ function applyMechanicalRewrites(relPath, text) {
       ].join("\n"),
     );
     out = out.replace(
+      /Without `\/poteto-mode`, a phrase such as "babysit this pr" can start Cursor's own skill for the same job instead\./,
+      "Without `/poteto-mode`, a phrase such as \"babysit this pr\" can invoke the bundled standalone [`/babysit`](../babysit/SKILL.md) skill directly.",
+    );
+    out = out.replace(
+      /Cursor's Plan Mode works alongside it\./,
+      "Antigravity's plan mode (`agy --mode plan`) works alongside it.",
+    );
+    out = out.replace(
+      /\| The mode stopped applying after a few turns \| It was started with Enter\. Start it as a Custom Mode, or start each task with `\/poteto-mode`\. \|/,
+      "| The mode stopped applying after a few turns | Re-anchor with `/poteto-mode`, or ensure `session hook: on` in `~/.gemini/config/pstack-models.md` so new sessions auto-route. |",
+    );
+    out = out.replace(
       /\| A skill didn't load on its own \| Only `\/setup-pstack` loads from the user's words\. The others load when the user types them or when `\/poteto-mode` runs them, and it doesn't run every skill\. \|/,
       "| A skill didn't load on its own | All 44 workflow skills are model-discoverable and the `SessionStart` hook auto-routes non-trivial work into `/poteto-mode`; the 24 leaf `principle-*` skills stay hidden on purpose. Invoke any skill explicitly with `/<name>`, or check whether `session hook: off` or `PSTACK_SESSION_HOOK=off` disabled auto-routing. |",
+    );
+    out = out.replace(
+      /\| Parallel agents overwrote each other \| Give each agent its own worktree, or run them as cloud agents, which each get their own machine\. \|/,
+      "| Parallel agents overwrote each other | Give each agent its own worktree, or launch built-in `swarm` / `invoke_subagent` workers with `workspace: \"share\"` or `workspace: \"branch\"`. |",
     );
   }
 

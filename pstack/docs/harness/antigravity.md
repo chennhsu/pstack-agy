@@ -65,7 +65,7 @@ This hybrid plugin ships a native `SessionStart` hook (`hooks.json` → `./hooks
 
 ## Cursor-only features
 
-Antigravity has no Cursor Automations webhooks, Bugbot service, Cursor cloud agents, Cursor Custom Mode, or Agents Window. Several `cursor-team-kit` workflows (`/deslop`, `/babysit`, `/fix-ci`, `/fix-merge-conflicts`, `/get-pr-comments`, `/make-pr-easy-to-review`, `/thermos`, `/what-did-i-get-done`) are bundled natively in this hybrid plugin. When a step needs a Cursor-only feature with no mapping below, add one line to your reply — `Skipped in Antigravity: <step>. <reason>.` — and continue to the next step. Do not stop, ask, or retry. If a later step needs what the skipped step produced, leave a placeholder and name it in that line.
+Antigravity has no Cursor Automations webhooks, Bugbot service, Cursor cloud agents, Cursor Custom Mode, or Agents Window. Ten `cursor-team-kit` workflows (`/deslop`, `/babysit`, `/fix-ci`, `/fix-merge-conflicts`, `/get-pr-comments`, `/make-pr-easy-to-review`, `/thermos`, `/thermo-nuclear-review`, `/thermo-nuclear-code-quality-review`, `/what-did-i-get-done`) are bundled natively in this hybrid plugin. When a step needs a Cursor-only feature with no mapping below, add one line to your reply — `Skipped in Antigravity: <step>. <reason>.` — and continue to the next step. Do not stop, ask, or retry. If a later step needs what the skipped step produced, leave a placeholder and name it in that line.
 
 | Upstream Cursor | Antigravity |
 | --- | --- |
