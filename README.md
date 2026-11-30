@@ -21,12 +21,27 @@ Combines two community approaches into a single reproducible Antigravity plugin:
 ### Prerequisites
 
 - Antigravity with the `agy` CLI available on `PATH`
-- Node.js 22+ (for rebuilding and running the port linter)
-- GitHub CLI (`gh`, optional — used by PR workflows such as `/babysit`, `/get-pr-comments`, and `/thermos`)
+- GitHub CLI (`gh`, optional, used by PR workflows such as `/babysit`, `/get-pr-comments`, and `/thermos`)
+- Node.js 22+ (only needed for local development, rebuilding, and running the port linter)
 
 ### Install
 
-Clone this repository and run the installer (rebuilds, runs strict validation, backs up any existing `~/.gemini/config/plugins/pstack`, and installs atomically):
+Install directly from GitHub without cloning the repository:
+
+```bash
+agy plugin install https://github.com/chennhsu/pstack-agy
+agy plugin list
+```
+
+You can also target the generated plugin directory explicitly:
+
+```bash
+agy plugin install https://github.com/chennhsu/pstack-agy/tree/main/pstack
+```
+
+Re-run either command to update the plugin. Personal model settings in `~/.gemini/config/pstack-models.md` are stored outside the plugin directory and remain intact across updates.
+
+To build and install from a local clone with strict validation and a timestamped backup under `~/.gemini/config/plugins-backup/`:
 
 ```bash
 git clone https://github.com/chennhsu/pstack-agy.git
@@ -34,8 +49,6 @@ cd pstack-agy
 ./scripts/install-local.sh
 agy plugin list
 ```
-
-You can also install the pre-built plugin directory directly with `agy plugin install ./pstack`.
 
 ### Configure and use
 
@@ -81,7 +94,7 @@ Upstream `cursor/plugins/pstack` is checked daily by [`.github/workflows/sync-up
 
 ```bash
 ./scripts/sync-upstream.sh
-# Review diff in upstream/pstack, update overlay/plugin.json version (<upstream>+agy.hybrid.<rev>), then:
+# Review diff in upstream/pstack, update overlay/plugin.manifest.json version (<upstream>+agy.hybrid.<rev>), then:
 ./scripts/install-local.sh
 ```
 

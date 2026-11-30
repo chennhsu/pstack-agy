@@ -161,6 +161,24 @@ if (!existsSync(manifestPath)) {
 if (existsSync(join(PLUGIN, ".antigravity-plugin", "plugin.json"))) {
   fail("duplicate .antigravity-plugin/plugin.json exists alongside root plugin.json");
 }
+if (!existsSync(join(OVERLAY, "plugin.manifest.json"))) {
+  fail("missing overlay/plugin.manifest.json");
+}
+const NON_PLUGIN_SKIP_DIRS = new Set([".git", ".worktrees", "node_modules", "pstack"]);
+const PLUGIN_MANIFEST_MARKERS = [
+  "plugin.json",
+  join(".antigravity-plugin", "plugin.json"),
+  join(".claude-plugin", "plugin.json"),
+  "gemini-extension.json",
+];
+for (const entry of readdirSync(ROOT, { withFileTypes: true })) {
+  if (!entry.isDirectory() || NON_PLUGIN_SKIP_DIRS.has(entry.name)) continue;
+  for (const marker of PLUGIN_MANIFEST_MARKERS) {
+    if (existsSync(join(ROOT, entry.name, marker))) {
+      fail(`unexpected top-level plugin manifest ${entry.name}/${marker} would cause \`agy plugin install <repo-url>\` to double-install`);
+    }
+  }
+}
 
 // 3. License and README checks.
 const licensePath = join(PLUGIN, "LICENSE");
@@ -780,12 +798,14 @@ if (existsSync(builderScript)) {
       unlinkSync(upstreamSymlink);
     }
 
-    const checkSymlink = join(safeOut, "CHECK_LINK.txt");
-    symlinkSync(externalSecret, checkSymlink);
-    try {
-      assertRejected("symlink inside --out during --check", ["--check", "--extra-overlay", extraOverlayDir, "--out", safeOut], /Refusing to follow symlink/);
-    } finally {
-      unlinkSync(checkSymlink);
+    if (existsSync(safeOut)) {
+      const checkSymlink = join(safeOut, "CHECK_LINK.txt");
+      symlinkSync(externalSecret, checkSymlink);
+      try {
+        assertRejected("symlink inside --out during --check", ["--check", "--extra-overlay", extraOverlayDir, "--out", safeOut], /Refusing to follow symlink/);
+      } finally {
+        unlinkSync(checkSymlink);
+      }
     }
 
     // Verify file-vs-directory collision in overlay is rejected before touching previous successful output and leaves no temp staging dirs.

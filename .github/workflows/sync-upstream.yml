@@ -88,7 +88,7 @@ jobs:
 
           CUR_VERSION="$(node -e 'process.stdout.write(String(JSON.parse(require("fs").readFileSync("upstream/UPSTREAM.json", "utf8")).version || ""))')"
           MAIN_HEAD="$(git rev-parse HEAD)"
-          MAIN_PORT_VERSION="$(node -e 'process.stdout.write(String(JSON.parse(require("fs").readFileSync("overlay/plugin.json", "utf8")).version || ""))')"
+          MAIN_PORT_VERSION="$(node -e 'process.stdout.write(String(JSON.parse(require("fs").readFileSync("overlay/plugin.manifest.json", "utf8")).version || ""))')"
 
           rm -rf /tmp/sync-main-scripts
           mkdir -p /tmp/sync-main-scripts
@@ -166,7 +166,7 @@ jobs:
             NEXT_PORT_VERSION="$(node -e '
               const fs = require("fs");
               const [upVer, mainPortVer] = process.argv.slice(1);
-              const pkg = JSON.parse(fs.readFileSync("overlay/plugin.json", "utf8"));
+              const pkg = JSON.parse(fs.readFileSync("overlay/plugin.manifest.json", "utf8"));
               const curVer = String(pkg.version || "");
               const curMatch = curVer.match(/^(\d+\.\d+\.\d+)\+agy\.hybrid\.(\d+)$/);
               const mainMatch = String(mainPortVer || "").match(/^(\d+\.\d+\.\d+)\+agy\.hybrid\.(\d+)$/);
@@ -182,7 +182,7 @@ jobs:
                 throw new Error(`Invalid port version format: ${JSON.stringify(next)}`);
               }
               pkg.version = next;
-              fs.writeFileSync("overlay/plugin.json", JSON.stringify(pkg, null, 2) + "\n");
+              fs.writeFileSync("overlay/plugin.manifest.json", JSON.stringify(pkg, null, 2) + "\n");
               process.stdout.write(next);
             ' "$UP_VERSION" "$MAIN_PORT_VERSION")"
 
@@ -263,12 +263,12 @@ jobs:
             if git diff --quiet -- upstream/pstack && [ -z "$(git ls-files --others --exclude-standard upstream/pstack)" ]; then
               REMOTE_META="$(node -e '
                 const fs = require("fs");
-                for (const p of ["upstream/UPSTREAM.json", "overlay/plugin.json"]) {
+                for (const p of ["upstream/UPSTREAM.json", "overlay/plugin.manifest.json"]) {
                   const st = fs.lstatSync(p);
                   if (st.isSymbolicLink() || !st.isFile()) throw new Error(`Not a regular file: ${p}`);
                 }
                 const up = JSON.parse(fs.readFileSync("upstream/UPSTREAM.json", "utf8"));
-                const pkg = JSON.parse(fs.readFileSync("overlay/plugin.json", "utf8"));
+                const pkg = JSON.parse(fs.readFileSync("overlay/plugin.manifest.json", "utf8"));
                 console.log(String(up.version || ""));
                 console.log(String(up.commit || ""));
                 console.log(String(pkg.version || ""));
@@ -316,9 +316,9 @@ jobs:
               mkdir -p /tmp/sync-artifact/upstream /tmp/sync-artifact/overlay
               cp -RP upstream/pstack /tmp/sync-artifact/upstream/pstack
               cp -P upstream/UPSTREAM.json /tmp/sync-artifact/upstream/UPSTREAM.json
-              cp -P overlay/plugin.json /tmp/sync-artifact/overlay/plugin.json
+              cp -P overlay/plugin.manifest.json /tmp/sync-artifact/overlay/plugin.manifest.json
               cp -RP pstack /tmp/sync-artifact/pstack
-              COPYFILE_DISABLE=1 tar -cf /tmp/sync-payload.tar -C /tmp/sync-artifact upstream overlay/plugin.json pstack
+              COPYFILE_DISABLE=1 tar -cf /tmp/sync-payload.tar -C /tmp/sync-artifact upstream overlay/plugin.manifest.json pstack
             fi
           } 2>&1 | tee /tmp/sync-build.log
 
@@ -448,7 +448,7 @@ jobs:
               rel === "upstream/pstack" ||
               rel.startsWith("upstream/pstack/") ||
               rel === "overlay" ||
-              rel === "overlay/plugin.json" ||
+              rel === "overlay/plugin.manifest.json" ||
               rel === "pstack" ||
               rel.startsWith("pstack/");
 
@@ -498,7 +498,7 @@ jobs:
             if (upMeta.version !== env.UP_VERSION || upMeta.commit !== env.UP_COMMIT) {
               throw new Error("Staged UPSTREAM.json does not match validated outputs");
             }
-            const overlayPkg = JSON.parse(fs.readFileSync(path.join(stageDir, "overlay/plugin.json"), "utf8"));
+            const overlayPkg = JSON.parse(fs.readFileSync(path.join(stageDir, "overlay/plugin.manifest.json"), "utf8"));
             const builtPkg = JSON.parse(fs.readFileSync(path.join(stageDir, "pstack/plugin.json"), "utf8"));
             if (overlayPkg.version !== env.PORT_VERSION || builtPkg.version !== env.PORT_VERSION) {
               throw new Error("Staged plugin.json version does not match validated port_version");
@@ -702,13 +702,13 @@ jobs:
           rm -rf upstream/pstack pstack
           cp -RP /tmp/sync-staged/upstream/pstack upstream/pstack
           cp -P /tmp/sync-staged/upstream/UPSTREAM.json upstream/UPSTREAM.json
-          cp -P /tmp/sync-staged/overlay/plugin.json overlay/plugin.json
+          cp -P /tmp/sync-staged/overlay/plugin.manifest.json overlay/plugin.manifest.json
           cp -RP /tmp/sync-staged/pstack pstack
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          git add -A -- upstream overlay/plugin.json pstack
+          git add -A -- upstream overlay/plugin.manifest.json pstack
           if git diff --cached --quiet; then
             echo "No staged changes to commit on ${BRANCH}; skipping push."
             exit 0

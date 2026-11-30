@@ -580,8 +580,14 @@ function buildTree() {
   }
 
   // 2. Apply unified Antigravity hybrid overlay files on top.
+  //    overlay/plugin.manifest.json maps to pstack/plugin.json so `overlay/` does not
+  //    look like a second plugin to `agy plugin install <repo-url>`.
   for (const full of walk(OVERLAY)) {
-    const rel = toPosix(relative(OVERLAY, full));
+    const rawRel = toPosix(relative(OVERLAY, full));
+    if (rawRel === "plugin.json") {
+      throw new Error("overlay/plugin.json must not exist; edit overlay/plugin.manifest.json instead");
+    }
+    const rel = rawRel === "plugin.manifest.json" ? "plugin.json" : rawRel;
     const entry = readEntry(full);
     if (rel.endsWith(".sh")) entry.executable = true;
     files.set(rel, entry);
