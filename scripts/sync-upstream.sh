@@ -22,8 +22,7 @@ if [ -d "$SRC/pstack" ]; then
   UP_PSTACK="$SRC/pstack"
   UP_COMMIT="$(git -C "$SRC" rev-parse --short HEAD 2>/dev/null || echo unknown)"
 else
-  git clone --depth 1 --filter=blob:none --sparse "$SRC" "$TMP/repo"
-  git -C "$TMP/repo" sparse-checkout set pstack
+  git clone --depth 1 --single-branch "$SRC" "$TMP/repo"
   UP_PSTACK="$TMP/repo/pstack"
   UP_COMMIT="$(git -C "$TMP/repo" rev-parse --short HEAD)"
 fi

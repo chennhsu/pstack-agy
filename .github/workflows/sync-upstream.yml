@@ -63,10 +63,53 @@ jobs:
             GIT_TERMINAL_PROMPT=0 GIT_ASKPASS="$ASKPASS" git "$@"
           }
 
-          git clone --depth 1 --filter=blob:none --sparse https://github.com/cursor/plugins.git "$TMP/repo"
-          git -C "$TMP/repo" sparse-checkout set pstack
+          fetch_upstream_via_api() {
+            local attempt sha top_dir
+            for attempt in 1 2 3; do
+              rm -rf "$TMP/repo" "$TMP/upstream.tar.gz"
+              if sha="$(gh api repos/cursor/plugins/commits/HEAD --jq '.sha')" \
+                && [[ "$sha" =~ ^[0-9a-f]{40}$ ]] \
+                && gh api "repos/cursor/plugins/tarball/${sha}" > "$TMP/upstream.tar.gz"; then
+                if top_dir="$(tar -tzf "$TMP/upstream.tar.gz" | awk -F/ '!found && NF>=2 && $2=="pstack" {print $1; found=1}')" \
+                  && [[ -n "$top_dir" && "$top_dir" =~ ^[A-Za-z0-9._-]+$ && "$top_dir" != "." && "$top_dir" != ".." ]]; then
+                  mkdir -p "$TMP/repo"
+                  if tar -xzf "$TMP/upstream.tar.gz" -C "$TMP/repo" --strip-components=1 -- "${top_dir}/pstack" \
+                    && [ -d "$TMP/repo/pstack" ] && [ ! -L "$TMP/repo/pstack" ]; then
+                    UP_COMMIT="${sha:0:7}"
+                    return 0
+                  fi
+                fi
+              fi
+              echo "Upstream GitHub API fetch attempt ${attempt}/3 failed." >&2
+              if [ "$attempt" -lt 3 ]; then
+                sleep $((attempt * 5))
+              fi
+            done
+            return 1
+          }
 
-          UP_COMMIT="$(git -C "$TMP/repo" rev-parse --short HEAD)"
+          fetch_upstream_via_git() {
+            local attempt
+            for attempt in 1 2 3; do
+              rm -rf "$TMP/repo"
+              if GIT_TERMINAL_PROMPT=0 git clone --depth 1 --single-branch https://github.com/cursor/plugins.git "$TMP/repo"; then
+                UP_COMMIT="$(git -C "$TMP/repo" rev-parse --short HEAD)"
+                return 0
+              fi
+              echo "Upstream git clone attempt ${attempt}/3 failed." >&2
+              if [ "$attempt" -lt 3 ]; then
+                sleep $((attempt * 5))
+              fi
+            done
+            return 1
+          }
+
+          UP_COMMIT=""
+          if ! fetch_upstream_via_api; then
+            echo "Falling back to shallow git clone for cursor/plugins..." >&2
+            fetch_upstream_via_git
+          fi
+
           if [[ ! "$UP_COMMIT" =~ ^[0-9a-f]{7,40}$ ]]; then
             echo "Invalid upstream commit format: ${UP_COMMIT}" >&2
             exit 1
