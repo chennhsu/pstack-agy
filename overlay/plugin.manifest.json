@@ -1,7 +1,7 @@
 {
   "name": "pstack",
   "displayName": "pstack",
-  "version": "0.15.49+agy.hybrid.1",
+  "version": "0.15.50+agy.hybrid.1",
   "description": "Antigravity hybrid port of upstream pstack: native swarm multi-vendor panels, SessionStart auto-routing, and bundled PR/thermo-nuclear review workflows.",
   "author": {
     "name": "Lauren Tan"
