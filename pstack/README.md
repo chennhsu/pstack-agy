@@ -4,8 +4,8 @@
 
 ## What this plugin ships
 
-- **69 skills**:
-  - **44 model-discoverable workflow skills**: `/poteto-mode`, `/architect`, `/arena`, `/interrogate`, `/pstack-swarm`, `/setup-pstack`, `/reframe`, `/sharpen`, `/how`, `/why`, `/unslop`, `/no-comments`, plus the 10 bundled PR & audit skills (`/babysit`, `/deslop`, `/fix-ci`, `/fix-merge-conflicts`, `/get-pr-comments`, `/make-pr-easy-to-review`, `/thermos`, `/thermo-nuclear-review`, `/thermo-nuclear-code-quality-review`, `/what-did-i-get-done`) and more.
+- **70 skills**:
+  - **45 model-discoverable workflow skills**: `/poteto-mode`, `/architect`, `/arena`, `/interrogate`, `/pstack-swarm`, `/setup-pstack`, `/reframe`, `/sharpen`, `/how`, `/why`, `/unslop`, `/no-comments`, `/no-prose`, plus the 10 bundled PR & audit skills (`/babysit`, `/deslop`, `/fix-ci`, `/fix-merge-conflicts`, `/get-pr-comments`, `/make-pr-easy-to-review`, `/thermos`, `/thermo-nuclear-review`, `/thermo-nuclear-code-quality-review`, `/what-did-i-get-done`) and more.
   - **24 hidden leaf `principle-*` skills** (`disable-model-invocation: true`, loaded on demand by `poteto-mode` without cluttering the `<skills>` catalog).
   - **1 hidden reference skill** (`make-bot-ui`, Cursor Automations-only, kept hidden and labeled unsupported in Antigravity).
 - **4 subagents**: [`poteto-agent`](./agents/poteto-agent.md), [`comment-sicko`](./agents/comment-sicko.md), [`thermo-nuclear-review-subagent`](./agents/thermo-nuclear-review-subagent.md), and [`thermo-nuclear-code-quality-review-subagent`](./agents/thermo-nuclear-code-quality-review-subagent.md), each with explicit Antigravity `tools:` frontmatter.
