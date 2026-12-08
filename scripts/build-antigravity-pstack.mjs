@@ -443,7 +443,7 @@ function applyMechanicalRewrites(relPath, text) {
     );
     out = out.replace(
       /Installing changes nothing until the user invokes a skill\. Only `\/setup-pstack` loads from the user's words\./,
-      "In this Antigravity hybrid build, the `SessionStart` hook auto-routes non-trivial tasks into `/poteto-mode` (disable anytime with `session hook: off` in `~/.gemini/config/pstack-models.md` or `PSTACK_SESSION_HOOK=off`), and all 44 workflow skills are model-discoverable while the 24 leaf `principle-*` skills stay hidden.",
+      "In this Antigravity hybrid build, the `SessionStart` hook auto-routes non-trivial tasks into `/poteto-mode` (disable anytime with `session hook: off` in `~/.gemini/config/pstack-models.md` or `PSTACK_SESSION_HOOK=off`), and all {{VISIBLE_SKILL_COUNT}} workflow skills are model-discoverable while the {{HIDDEN_PRINCIPLE_SKILL_COUNT}} leaf `principle-*` skills stay hidden.",
     );
     out = out.replace(
       /pstack is built for Cursor, and it also installs in Claude Code[\s\S]*?skipped with a one-line note\./,
@@ -508,7 +508,7 @@ function applyMechanicalRewrites(relPath, text) {
     );
     out = out.replace(
       /\| A skill didn't load on its own \| Only `\/setup-pstack` loads from the user's words\. The others load when the user types them or when `\/poteto-mode` runs them, and it doesn't run every skill\. \|/,
-      "| A skill didn't load on its own | All 44 workflow skills are model-discoverable and the `SessionStart` hook auto-routes non-trivial work into `/poteto-mode`; the 24 leaf `principle-*` skills stay hidden on purpose. Invoke any skill explicitly with `/<name>`, or check whether `session hook: off` or `PSTACK_SESSION_HOOK=off` disabled auto-routing. |",
+      "| A skill didn't load on its own | All {{VISIBLE_SKILL_COUNT}} workflow skills are model-discoverable and the `SessionStart` hook auto-routes non-trivial work into `/poteto-mode`; the {{HIDDEN_PRINCIPLE_SKILL_COUNT}} leaf `principle-*` skills stay hidden on purpose. Invoke any skill explicitly with `/<name>`, or check whether `session hook: off` or `PSTACK_SESSION_HOOK=off` disabled auto-routing. |",
     );
     out = out.replace(
       /\| Parallel agents overwrote each other \| Give each agent its own worktree, or run them as cloud agents, which each get their own machine\. \|/,
@@ -620,7 +620,7 @@ function buildTree() {
     }
   }
 
-  // 3b. Hybrid skill visibility: keep 24 principle-* leaves and unsupported Cursor-only skills hidden,
+  // 3b. Hybrid skill visibility: keep principle-* leaves and unsupported Cursor-only skills hidden,
   //     expose all other upstream workflow skills so Antigravity can match or route them cleanly.
   //     Overlay-authored skills keep their own explicit frontmatter visibility.
   if (!OPTS.keepUpstreamVisibility) {
@@ -645,6 +645,31 @@ function buildTree() {
       }
       entry.bytes = Buffer.from(`---\n${fm}\n---\n${body}`, "utf8");
     }
+  }
+
+  // 3c. Fill dynamic skill visibility counts in generated poteto-help/SKILL.md after all overlays and visibility rules run.
+  const potetoHelpPath = "skills/poteto-help/SKILL.md";
+  if (files.has(potetoHelpPath) && !overlayFiles.has(potetoHelpPath) && !extraOverlayFiles.has(potetoHelpPath)) {
+    let visibleSkillCount = 0;
+    let hiddenPrincipleCount = 0;
+    for (const [path, entry] of files) {
+      const m = path.match(/^skills\/([^/]+)\/SKILL\.md$/);
+      if (!m) continue;
+      const fm = entry.bytes.toString("utf8").match(/^---\n([\s\S]*?)\n---/)?.[1] ?? "";
+      const isHidden = /^disable-model-invocation:\s*true\s*$/m.test(fm);
+      if (!isHidden) {
+        visibleSkillCount++;
+      } else if (m[1].startsWith("principle-")) {
+        hiddenPrincipleCount++;
+      }
+    }
+    const text = files.get(potetoHelpPath).bytes.toString("utf8");
+    files.get(potetoHelpPath).bytes = Buffer.from(
+      text
+        .replaceAll("{{VISIBLE_SKILL_COUNT}}", String(visibleSkillCount))
+        .replaceAll("{{HIDDEN_PRINCIPLE_SKILL_COUNT}}", String(hiddenPrincipleCount)),
+      "utf8",
+    );
   }
 
   // 4. Inject Cursor-only warning in make-bot-ui/SKILL.md without duplicating upstream prose.

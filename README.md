@@ -14,7 +14,7 @@ Combines two community approaches into a single reproducible Antigravity plugin:
   - Native `SessionStart` auto-routing hook (`hooks.json` → `hooks/session-start.sh`, disabled anytime via `session hook: off` or `PSTACK_SESSION_HOOK=off`)
   - 10 bundled PR & audit skills (`/babysit`, `/deslop`, `/fix-ci`, `/fix-merge-conflicts`, `/get-pr-comments`, `/make-pr-easy-to-review`, `/thermos`, `/thermo-nuclear-review`, `/thermo-nuclear-code-quality-review`, `/what-did-i-get-done`)
   - 2 thermo-nuclear review subagents (`thermo-nuclear-review-subagent`, `thermo-nuclear-code-quality-review-subagent`) with explicit `tools: [read_file, run_command]`
-  - Selective skill visibility: 44 workflow skills are model-discoverable while 24 leaf `principle-*` skills and Cursor-only `make-bot-ui` stay `disable-model-invocation: true`
+  - Selective skill visibility: 45 workflow skills are model-discoverable while 24 leaf `principle-*` skills and Cursor-only `make-bot-ui` stay `disable-model-invocation: true`
 
 ## Quick start
 
